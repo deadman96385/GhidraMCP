@@ -294,11 +294,12 @@ public class GhidraAnalysisService {
 					moreData |= !string;
 					continue;
 				}
+				String value = item == null ? null : string ? String.valueOf(item.getValue())
+					: item.getDefaultValueRepresentation();
 				section.add(new ReferencedData(str(source), str(target),
 					reference.getReferenceType().getName(), labelAt(program, target),
 					item == null ? null : item.getDataType().getDisplayName(),
-					item == null ? null : excerpt(string ? String.valueOf(item.getValue())
-							: item.getDefaultValueRepresentation(), 512)));
+					excerpt(value, 512), value != null && value.length() > 512));
 			}
 		}
 		Pseudocode pseudocode = null;
@@ -401,7 +402,7 @@ public class GhidraAnalysisService {
 	public FunctionCallGraph traverseCalls(Program program, String address, String direction,
 			int offset, int limit, int depthLimit, int nodeLimit) {
 		if (depthLimit < 1 || depthLimit > 8 || nodeLimit < 1 || nodeLimit > 256) {
-			throw McpException.invalidParameter("depth must be 1–8 and node_limit must be 1–256");
+			throw McpException.invalidParameter("depth must be 1â€“8 and node_limit must be 1â€“256");
 		}
 		FunctionCalls root = getFunctionCalls(program, address, direction, offset, limit);
 		Function function = functionAt(program, address);

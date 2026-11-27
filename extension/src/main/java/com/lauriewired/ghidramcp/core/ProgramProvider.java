@@ -1,5 +1,6 @@
 package com.lauriewired.ghidramcp.core;
 
+import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -19,12 +20,17 @@ public interface ProgramProvider {
 	/** @return the target program, or null if none is open */
 	Program getProgram();
 
+	default List<Program> getOpenPrograms() {
+		Program program = getProgram();
+		return program == null ? List.of() : List.of(program);
+	}
+
 	/** @return "gui" or "headless" */
 	String mode();
 
 	Set<String> capabilities();
 
-	default Address getCurrentAddress() {
+	default Address getCurrentAddress(Program program) {
 		throw McpException.unsupported("The current GUI location is not available in " + mode() + " mode");
 	}
 

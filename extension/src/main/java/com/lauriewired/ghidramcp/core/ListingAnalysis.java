@@ -3,9 +3,11 @@ package com.lauriewired.ghidramcp.core;
 import static com.lauriewired.ghidramcp.core.GhidraAnalysisService.*;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import com.lauriewired.ghidramcp.core.Model.*;
 
@@ -14,6 +16,8 @@ import ghidra.program.model.block.*;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.mem.*;
 import ghidra.program.model.symbol.FlowType;
+import ghidra.program.model.symbol.SourceType;
+import ghidra.program.model.symbol.Symbol;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
 
@@ -51,16 +55,23 @@ public final class ListingAnalysis {
 				String source = block.getFirstStartAddress().toString();
 				List<String> instructions = new ArrayList<>();
 				List<String> mnemonics = new ArrayList<>();
+				List<Instruction> unresolved = new ArrayList<>();
 				InstructionIterator listing = program.getListing().getInstructions(intersection, true);
 				while (listing.hasNext() && remainingInstructions > 0) {
 					Instruction instruction = listing.next();
 					instructions.add(instruction.getAddress().toString());
 					mnemonics.add(instruction.getMnemonicString());
+					FlowType flow = instruction.getFlowType();
+					if (flow.isComputed() && (flow.isCall() || flow.isJump()) &&
+							instruction.getFlows().length == 0) {
+						unresolved.add(instruction);
+					}
 					remainingInstructions--;
 				}
 				instructionsTruncated |= listing.hasNext();
 				blocks.add(new CfgBlock(source, intersection.getMinAddress().toString(),
 					intersection.getMaxAddress().toString(), instructions, mnemonics));
+				Set<Address> reportedBranches = new HashSet<>();
 				CodeBlockReferenceIterator destinations = block.getDestinations(monitor);
 				while (destinations.hasNext()) {
 					if (edges.size() == edgeLimit) {
@@ -71,23 +82,23 @@ public final class ListingAnalysis {
 					if (edge.getReferent() != null && !body.contains(edge.getReferent())) {
 						continue;
 					}
-					edges.add(cfgEdge(program, body, source, edge.getReferent(),
-						edge.getReference(), edge.getFlowType()));
+					CfgEdge result = cfgEdge(program, body, source, edge.getReferent(),
+						edge.getReference(), edge.getFlowType());
+					edges.add(result);
+					if (!result.kind().equals("fallthrough")) {
+						reportedBranches.add(edge.getReferent());
+					}
 				}
-				Instruction terminal = program.getListing().getInstructionContaining(
-					intersection.getMaxAddress());
-				if (terminal != null && terminal.getFlowType().isComputed() &&
-						terminal.getFlows().length == 0 &&
-						edges.stream().noneMatch(edge -> source.equals(edge.fromBlock()) &&
-							terminal.getAddress().toString().equals(edge.instruction()) &&
-							!edge.kind().equals("fallthrough"))) {
+				for (Instruction instruction : unresolved) {
+					if (reportedBranches.contains(instruction.getAddress())) {
+						continue;
+					}
 					if (edges.size() == edgeLimit) {
 						edgesTruncated = true;
+						break;
 					}
-					else {
-						edges.add(cfgEdge(program, body, source, terminal.getAddress(), null,
-							terminal.getFlowType()));
-					}
+					edges.add(cfgEdge(program, body, source, instruction.getAddress(), null,
+						instruction.getFlowType()));
 				}
 			}
 		}
@@ -95,7 +106,7 @@ public final class ListingAnalysis {
 			throw new McpException("CANCELLED", 409, "Control-flow analysis cancelled");
 		}
 		return new FunctionCfg(ref(function), blocks, edges, blocksTruncated,
-			edgesTruncated || blocksTruncated, instructionsTruncated);
+			edgesTruncated || blocksTruncated || instructionsTruncated, instructionsTruncated);
 	}
 
 	private static CfgEdge cfgEdge(Program program, AddressSetView body, String source,
@@ -107,9 +118,25 @@ public final class ListingAnalysis {
 		Instruction site = instruction == null ? null : program.getListing().getInstructionAt(instruction);
 		boolean conditional = flow.isConditional() ||
 			(site != null && site.getFlowType().isConditional());
+		if (target == Address.NO_ADDRESS) {
+			target = null;
+		}
+		String status = target == null ? "unresolved" : body.contains(target) ? "inside" : "outside";
+		String targetKey = "outside".equals(status) ? externalTargetKey(program, target) : null;
 		return new CfgEdge(source, str(instruction), str(target), kind, flow.getName(), conditional,
-			flow.isComputed(), target == null || target == Address.NO_ADDRESS ? "unresolved"
-					: body.contains(target) ? "inside" : "outside");
+			flow.isComputed(), status, targetKey);
+	}
+
+	private static String externalTargetKey(Program program, Address target) {
+		Symbol symbol = program.getSymbolTable().getPrimarySymbol(target);
+		if (symbol != null && symbol.getSource() != SourceType.DEFAULT) {
+			return symbol.getName(true);
+		}
+		Address base = program.getImageBase();
+		if (base.hasSameAddressSpace(target)) {
+			return target.getOffsetAsBigInteger().subtract(base.getOffsetAsBigInteger()).toString(16);
+		}
+		return target.toString(true);
 	}
 
 	public static ByteSearch findBytes(Program program, String patternText, String maskText,

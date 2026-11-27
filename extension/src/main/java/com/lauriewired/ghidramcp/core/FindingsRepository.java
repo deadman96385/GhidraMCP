@@ -263,7 +263,7 @@ public final class FindingsRepository {
 
 	private static void validateText(String field, String value, int maximum) {
 		if (value.isBlank() || value.length() > maximum) {
-			throw McpException.invalidParameter(field + " must contain 1–" + maximum + " characters");
+			throw McpException.invalidParameter(field + " must contain 1â€“" + maximum + " characters");
 		}
 	}
 

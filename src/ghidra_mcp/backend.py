@@ -54,6 +54,16 @@ class GhidraBackend:
     def request(self, method: str, endpoint: str, params: dict[str, Any] | None = None) -> Any:
         """Calls the backend and returns the response's `data`, or raises BackendError."""
         params = {k: v for k, v in (params or {}).items() if v is not None}
+        program_id = params.get("program_id")
+        if program_id is not None:
+            # Older extensions silently ignore unknown query fields. Verify support before
+            # sending an explicit target, particularly on a modification request.
+            catalog = self.request("GET", "programs")
+            programs = catalog.get("programs") if isinstance(catalog, dict) else None
+            if not isinstance(programs, list) or not any(
+                isinstance(row, dict) and row.get("program_id") == program_id for row in programs
+            ):
+                raise BackendError("PROGRAM_NOT_FOUND", "The selected program is closed or unknown.")
         url = urljoin(self.base_url, endpoint.lstrip("/"))
         try:
             if method == "GET":

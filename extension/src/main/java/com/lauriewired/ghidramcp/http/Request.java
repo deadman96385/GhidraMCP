@@ -4,6 +4,10 @@ import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
+
+import com.google.gson.JsonParser;
+import com.google.gson.JsonParseException;
 import java.util.Map;
 
 import com.lauriewired.ghidramcp.core.McpException;
@@ -82,6 +86,23 @@ public final class Request {
 		catch (NumberFormatException e) {
 			throw McpException.invalidParameter(name + " must be an integer (got '" + value + "')");
 		}
+	}
+
+	public List<String> stringList(String name, int limit) {
+		try {
+			var parsed = JsonParser.parseString(required(name));
+			if (parsed.isJsonArray() && parsed.getAsJsonArray().size() <= limit) {
+				var items = parsed.getAsJsonArray().asList();
+				if (items.stream().allMatch(item -> item.isJsonPrimitive() &&
+						item.getAsJsonPrimitive().isString() && item.getAsString().length() <= 128)) {
+					return items.stream().map(item -> item.getAsString()).toList();
+				}
+			}
+		}
+		catch (JsonParseException e) {
+			// Report the request parameter error below.
+		}
+		throw McpException.invalidParameter(name + " must be an array of up to " + limit + " address strings");
 	}
 
 	public boolean flag(String name) {

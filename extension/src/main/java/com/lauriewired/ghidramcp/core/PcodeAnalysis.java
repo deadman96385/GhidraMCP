@@ -99,6 +99,10 @@ public final class PcodeAnalysis {
 			if (reason == null) {
 				for (int i = 0; i < def.getNumInputs(); i++) {
 					Varnode input = def.getInput(i);
+					if (input == null) {
+						inputs.add(new TraceInput(i, null, "unavailable"));
+						continue;
+					}
 					Integer linked = ids.get(input);
 					if (linked == null && ids.size() >= nodeLimit) {
 						limits.add("node_limit");
@@ -288,7 +292,7 @@ public final class PcodeAnalysis {
 	private static void validateBudget(int depth, int nodes, int timeMs) {
 		if (depth < 1 || depth > MAX_DEPTH || nodes < 1 || nodes > MAX_TRACKED ||
 				timeMs < 1 || timeMs > 5000) {
-			throw McpException.invalidParameter("depth must be 1–64, node_limit 1–2000, time_ms 1–5000");
+			throw McpException.invalidParameter("depth must be 1â€“64, node_limit 1â€“2000, time_ms 1â€“5000");
 		}
 	}
 

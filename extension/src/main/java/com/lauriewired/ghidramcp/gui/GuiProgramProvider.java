@@ -1,6 +1,8 @@
 package com.lauriewired.ghidramcp.gui;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -37,6 +39,12 @@ public class GuiProgramProvider implements ProgramProvider {
 	}
 
 	@Override
+	public List<Program> getOpenPrograms() {
+		ProgramManager manager = tool.getService(ProgramManager.class);
+		return manager == null ? List.of() : Arrays.stream(manager.getAllOpenPrograms()).toList();
+	}
+
+	@Override
 	public String mode() {
 		return "gui";
 	}
@@ -47,7 +55,7 @@ public class GuiProgramProvider implements ProgramProvider {
 	}
 
 	@Override
-	public Address getCurrentAddress() {
+	public Address getCurrentAddress(Program program) {
 		CodeViewerService service = tool.getService(CodeViewerService.class);
 		if (service == null) {
 			throw McpException.unsupported("Code viewer service not available");
@@ -55,6 +63,9 @@ public class GuiProgramProvider implements ProgramProvider {
 		ProgramLocation location = service.getCurrentLocation();
 		if (location == null || location.getAddress() == null) {
 			throw McpException.notFound("No current location in the listing");
+		}
+		if (location.getProgram() != program) {
+			throw new McpException("GUI_CONTEXT_MISMATCH", 409, "The cursor is currently in another program");
 		}
 		return location.getAddress();
 	}

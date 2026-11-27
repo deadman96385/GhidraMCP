@@ -138,6 +138,25 @@ to share a specific database between GUI and headless processes. Findings tools 
 the sidecar and can be used in read-only program sessions. Searches accept a literal full-text
 phrase, exact program address, or review status. `export_findings` returns paginated JSON Lines.
 
+`list_programs` shows live IDs, identities, and the default target. Pass `program_id` on a
+program-scoped call to hold it to that target. CodeBrowser can address multiple open tabs.
+With the local launcher, pass `keep_open=true` to `open_binary` to keep the prior worker
+available. Poll or close an individual worker with its `program_id`. IDs expire on close.
+Omitting the ID keeps the existing active-program behavior.
+
+`compare_functions` takes an explicit reference and target program and function address.
+Edges whose endpoints cannot be aligned are reported as undetermined.
+`import_function_matches` accepts a normalized matcher export. It checks both executable hashes
+and exact function entry points, returns stale or ambiguous rows, and preserves confidence and
+evidence. Use a valid pair to call `preview_annotation_transfer` with the selected names,
+types, or entry comments. Apply the preview using the target program ID.
+
+An export has `format` set to `ghidramcp.function-matches.v1`, `reference_sha256` and
+`target_sha256` strings, and a `matches` array. Each match has `reference_address` and
+`target_address` strings. Optional `confidence` is between zero and one. Additional fields
+such as `evidence` or `provenance` travel with the match. A batch can contain up to 250 pairs.
+A future LK harness can emit this format directly.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

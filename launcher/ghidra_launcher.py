@@ -1,4 +1,4 @@
-"""Local session controls around the unmodified LaurieWired GhidraMCP 2.0 tools.
+"""Local session controls for the GhidraMCP tools.
 
 The parent speaks MCP over stdio. A child owns each headless JVM and saves its
 project on a close request or parent-pipe EOF. Binary files are never executed.
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import logging
@@ -84,12 +85,13 @@ def snapshot(path: str, state_dir: Path) -> dict:
 
 class ManagedSession:
     def __init__(self, details: dict, ghidra: Path, java: Path):
-        self.details = details
+        self.details = {**details, "program_id": f"headless-{uuid.uuid4()}"}
         self.state = "loading"
         self.error = None
         self.saved = None
         self.backend = None
         self.program = None
+        self.write_policy = None
         self.closing = False
         self.lock = threading.Lock()
         self.finished = threading.Event()
@@ -123,6 +125,7 @@ class ManagedSession:
                     if event["event"] == "ready" and not self.closing:
                         self.backend = GhidraBackend(event["url"])
                         self.program = event["program"]
+                        self.write_policy = event.get("write_policy")
                         self.state = "ready"
                     elif event["event"] == "failed":
                         self.error = event["error"]
@@ -185,24 +188,76 @@ class ManagedSession:
 
 
 class SwitchingBackend:
-    """Serialize requests and target changes so calls cannot cross a switch."""
+    """Route optional live program IDs while preserving the default switching behavior."""
+    MAX_WORKERS = 8
+
     def __init__(self, gui_url: str, state_dir: Path, ghidra: Path, java: Path):
         self.gui = GhidraBackend(gui_url)
         self.state_dir, self.ghidra, self.java = state_dir, ghidra, java
-        self.active = None
-        self.failure = None
+        self.active: ManagedSession | None = None
+        self.workers: dict[str, ManagedSession] = {}
+        self.failure: dict | None = None
         self.lock = threading.RLock()
 
+    def _worker(self, program_id: str) -> ManagedSession:
+        worker = self.workers.get(program_id)
+        if worker is None:
+            raise BackendError("PROGRAM_NOT_FOUND", "The selected headless program is closed or unknown.")
+        return worker
+
+    def _programs(self) -> dict:
+        try:
+            gui = self.gui.get("programs")
+            if not isinstance(gui, dict) or not isinstance(gui.get("programs"), list):
+                raise BackendError("BAD_RESPONSE", "Invalid GUI program catalog")
+        except BackendError as exc:
+            if exc.code not in {"BACKEND_UNAVAILABLE", "UNKNOWN_ENDPOINT", "BAD_RESPONSE", "BACKEND_TIMEOUT"}:
+                raise
+            gui = {"programs": [], "default_program_id": None}
+        programs = list(gui["programs"])
+        sessions = []
+        for program_id, worker in self.workers.items():
+            status = worker.status()
+            sessions.append({"program_id": program_id, "status": status["status"],
+                             "error": status.get("error")})
+            if status["status"] != "ready":
+                continue
+            program = status["program"]
+            programs.append({
+                "program_id": program_id, "mode": "headless", "active": worker is self.active,
+                "name": program["name"], "project_path": program.get("project_path"),
+                "sha256": program.get("sha256") or status["sha256"],
+                "language_id": program.get("language_id"), "compiler_spec": program.get("compiler_spec"),
+                "image_base": program.get("image_base"), "write_policy": worker.write_policy,
+            })
+        if self.active is not None:
+            default = self.active.details["program_id"]
+        else:
+            default = None if self.failure else gui.get("default_program_id")
+        for program in programs:
+            program["active"] = program["program_id"] == default
+        return {"programs": programs, "default_program_id": default, "sessions": sessions}
+
     def request(self, method, endpoint, params=None):
+        params = dict(params or {})
+        program_id = params.pop("program_id", None)
         with self.lock:
+            if endpoint == "programs":
+                return self._programs()
+            if program_id is not None:
+                if program_id.startswith("headless-"):
+                    return self._worker(program_id).request(method, endpoint, params)
+                return self.gui.request(method, endpoint, {**params, "program_id": program_id})
             if self.active is not None:
                 return self.active.request(method, endpoint, params)
             if self.failure is not None:
                 raise BackendError("HEADLESS_FAILED", self.failure["error"])
             return self.gui.request(method, endpoint, params)
 
-    def status(self):
+    def status(self, program_id: str | None = None):
         with self.lock:
+            if program_id is not None:
+                return self._worker(program_id).status()
             if self.active is not None:
                 return self.active.status()
             if self.failure is not None:
@@ -211,50 +266,87 @@ class SwitchingBackend:
             return {"mode": "gui", "status": "ready" if health and health.get("program") else "unavailable",
                     "backend_url": self.gui.base_url, "health": health}
 
-    def open(self, path: str):
+    def _remove(self, worker: ManagedSession) -> None:
+        self.workers.pop(worker.details["program_id"], None)
+        if self.active is worker:
+            self.active = None
+
+    def open(self, path: str, keep_open: bool = False):
         with self.lock:
             try:
                 details = snapshot(path, self.state_dir)
             except (OSError, ValueError) as exc:
                 raise BackendError("INVALID_PATH", str(exc)) from exc
-            if self.active is not None:
-                current = self.active.status()
-                if current["snapshot"] == details["snapshot"] and current["status"] in {"ready", "loading"}:
-                    return {**current, "reused": True}
+            candidate = None
+            for worker in self.workers.values():
+                status = worker.status()
+                if status["snapshot"] != details["snapshot"]:
+                    continue
+                if status["status"] in {"ready", "loading"}:
+                    candidate = worker
+                    break
+                if status["status"] == "closing":
+                    raise BackendError("BINARY_CLOSING", "This project is still closing. Poll its status and retry.")
+            if self.active is not None and self.active is not candidate and not keep_open:
                 if not self.active.close():
-                    raise BackendError("BINARY_CLOSING", "The previous project is still saving; check get_binary_status and retry.")
-                self.active = None
-            self.failure = {"mode": "headless", "status": "failed", **details,
-                            "error": "The headless worker could not be started."}
-            try:
-                self.active = ManagedSession(details, self.ghidra, self.java)
-            except OSError as exc:
-                self.failure["error"] = str(exc)
-                raise BackendError("START_FAILED", str(exc)) from exc
-            self.failure = None
-            return {**self.active.status(), "reused": False,
-                    "next_step": "Call get_binary_status until ready, then get_program_info before analysis."}
+                    raise BackendError("BINARY_CLOSING", "The previous project is still saving; poll its status and retry.")
+                self._remove(self.active)
 
-    def close(self):
-        with self.lock:
-            previous = None
-            if self.active is not None:
-                if not self.active.close():
-                    return self.active.status()
-                previous = self.active.status()
-                self.active = None
+            if candidate is not None:
+                self.active = candidate
+                self.failure = None
+                return {**candidate.status(), "reused": True}
+            if len(self.workers) >= self.MAX_WORKERS:
+                raise BackendError("WORKER_LIMIT", "Close a headless session before opening another.")
+
+            try:
+                worker = ManagedSession(details, self.ghidra, self.java)
+            except OSError as exc:
+                if self.active is None:
+                    self.failure = {"mode": "headless", "status": "failed", **details, "error": str(exc)}
+                raise BackendError("START_FAILED", str(exc)) from exc
+            self.active = worker
+            self.workers[worker.details["program_id"]] = worker
             self.failure = None
-            return {"mode": "gui", "status": "closed", "saved": previous["saved"] if previous else None,
-                    "closed_binary": previous, "next_step": "Analysis tools now follow the GUI; use get_program_info to confirm its target."}
+            return {**worker.status(), "reused": False,
+                    "next_step": "Poll get_binary_status with this program_id until ready."}
+
+    def close(self, program_id: str | None = None):
+        with self.lock:
+            worker = self._worker(program_id) if program_id is not None else self.active
+            previous = None
+            if worker is not None:
+                try:
+                    if not worker.close():
+                        return worker.status()
+                except BackendError:
+                    # Retire failed or unsuccessfully saved workers without claiming durability.
+                    if worker.finished.is_set():
+                        self._remove(worker)
+                    raise
+                previous = worker.status()
+                self._remove(worker)
+            if program_id is None:
+                self.failure = None
+            default_id = self.active.details["program_id"] if self.active is not None else None
+            return {"mode": "headless" if default_id else "gui", "status": "closed",
+                    "saved": previous["saved"] if previous else None, "closed_binary": previous,
+                    "default_program_id": default_id,
+                    "next_step": "Use list_programs or get_program_info to confirm the next target."}
 
     def shutdown(self):
+        def save(worker):
+            try:
+                if not worker.close(timeout=120):
+                    LOG.error("Worker is still closing after EOF: %s", worker.log_path)
+            except Exception:
+                LOG.exception("Could not confirm project save during shutdown")
+
         with self.lock:
-            if self.active is not None:
-                try:
-                    if not self.active.close(timeout=120):
-                        LOG.error("Worker is still closing; it received EOF and was not force-killed: %s", self.active.log_path)
-                except Exception:
-                    LOG.exception("Could not confirm project save during shutdown")
+            workers = list(self.workers.values())
+            if workers:
+                with ThreadPoolExecutor(max_workers=len(workers)) as executor:
+                    list(executor.map(save, workers))
 
 
 def run_worker(args):
@@ -295,7 +387,8 @@ def run_worker(args):
         if not stopped.is_set():
             session.load()
             if not stopped.is_set():
-                emit({"event": "ready", "url": backend.base_url, "program": backend.get("program_info")})
+                emit({"event": "ready", "url": backend.base_url, "program": backend.get("program_info"),
+                      "write_policy": backend.get("health").get("write_policy")})
                 stopped.wait()
     except Exception as exc:
         if not stopped.is_set():
@@ -315,8 +408,11 @@ def run_worker(args):
 
 
 def build_server(router):
-    # Reuse the installed release's tool definitions and schemas without copying them.
-    server = create_server(router, capabilities=None)
+    policy = os.environ.get("GHIDRA_MCP_WRITE_POLICY")
+    if not policy:
+        health = router.gui.health()
+        policy = (health or {}).get("write_policy")
+    server = create_server(router, capabilities=None, write_policy=policy)
 
     async def control(function, *args):
         try:
@@ -325,28 +421,28 @@ def build_server(router):
             raise ToolError(str(exc)) from exc
 
     @server.tool()
-    async def open_binary(path: str) -> dict:
+    async def open_binary(path: str, keep_open: bool = False) -> dict:
         """Open an absolute local binary path for headless Ghidra analysis; never execute it.
         Returns loading promptly. Poll get_binary_status until ready, then get_program_info.
-        Subsequent analysis tools use this target. Switching saves/closes the previous target.
+        The new program becomes the default. Use keep_open to retain the previous worker and
+        address both by program_id. By default switching saves and closes the previous target.
         Projects persist by file hash and filename, so reopen restores saved annotations.
         Close the same managed project in another client before opening it here.
         """
-        return await control(router.open, path)
+        return await control(router.open, path, keep_open)
 
     @server.tool()
-    async def get_binary_status() -> dict:
+    async def get_binary_status(program_id: str | None = None) -> dict:
         """Check GUI/headless target, loading/ready/failed/closing state, source hash, project,
         log path and startup errors. Analysis calls fail while a headless target is not ready.
         """
-        return await control(router.status)
+        return await control(router.status, program_id)
 
     @server.tool()
-    async def close_binary() -> dict:
-        """Save and close this client's headless binary and return analysis tools to the GUI.
-        If still closing, poll status and call again to confirm saved=true. Does not close GUI.
-        """
-        return await control(router.close)
+    async def close_binary(program_id: str | None = None) -> dict:
+        """Save and close one headless binary by program_id, or close the default worker.
+        If still closing, poll its status and call again to confirm saved=true."""
+        return await control(router.close, program_id)
 
     return server
 

@@ -18,7 +18,7 @@ import ghidra.util.Msg;
 	packageName = ghidra.app.DeveloperPluginPackage.NAME,
 	category = PluginCategoryNames.ANALYSIS,
 	shortDescription = "GhidraMCP backend",
-	description = "Serves the current program to the ghidra-mcp MCP server over a loopback-only " +
+	description = "Serves open programs to the ghidra-mcp MCP server over a loopback-only " +
 		"HTTP backend. Port configurable via Tool Options."
 )
 public class GhidraMCPPlugin extends Plugin {

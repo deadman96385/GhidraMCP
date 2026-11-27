@@ -71,14 +71,14 @@ public final class EditReview {
 		this.policy = policy;
 	}
 
-	public synchronized Preview preview(Program program, List<JsonObject> operations,
+	public Preview preview(Program program, List<JsonObject> operations,
 			DataTypeQueryService queryService) {
 		policy.requireWritable();
 		if (!program.isChangeable()) {
 			throw new McpException("READ_ONLY", 403, "This program is not changeable");
 		}
 		if (operations.isEmpty() || operations.size() > MAX_OPERATIONS) {
-			throw McpException.invalidParameter("A batch must contain 1–64 operations");
+			throw McpException.invalidParameter("A batch must contain 1â€“64 operations");
 		}
 		long modification = program.getModificationNumber();
 		Map<String, DataType> stagedTypes = new HashMap<>();
@@ -86,13 +86,15 @@ public final class EditReview {
 		checkConflicts(program, edits);
 		ensureCurrent(program, modification);
 		Instant now = Instant.now();
-		pending.values().removeIf(item -> !item.expires().isAfter(now) || item.program().isClosed());
-		if (pending.size() >= MAX_PENDING) {
-			throw new McpException("PREVIEW_LIMIT", 409, "Too many pending previews; apply or discard one");
-		}
 		String id = UUID.randomUUID().toString();
 		Instant expires = now.plusSeconds(TTL_SECONDS);
-		pending.put(id, new Pending(program, modification, expires, edits));
+		synchronized (this) {
+			pending.values().removeIf(item -> !item.expires().isAfter(now) || item.program().isClosed());
+			if (pending.size() >= MAX_PENDING) {
+				throw new McpException("PREVIEW_LIMIT", 409, "Too many pending previews; apply or discard one");
+			}
+			pending.put(id, new Pending(program, modification, expires, edits));
+		}
 		return new Preview(id, program.getName(), program.getExecutableSHA256(),
 			expires.toString(), edits.stream().map(Prepared::change).toList());
 	}
@@ -101,9 +103,9 @@ public final class EditReview {
 		return preview(program, parseObjects(json, MAX_OPERATIONS), queryService);
 	}
 
-	public synchronized Applied apply(Program program, String previewId) {
+	public Applied apply(Program program, String previewId) {
 		policy.requireWritable();
-		Pending item = find(program, previewId);
+		Pending item = take(program, previewId);
 		List<Object> results = service.write(program, "Apply GhidraMCP review batch", () -> {
 			ensureCurrent(program, item.modification());
 			List<Object> applied = new ArrayList<>();
@@ -112,21 +114,20 @@ public final class EditReview {
 			}
 			return applied;
 		});
-		pending.remove(previewId);
 		return new Applied(previewId, results, program.isChanged());
 	}
 
-	public synchronized boolean discard(Program program, String previewId) {
-		find(program, previewId);
-		pending.remove(previewId);
+	public boolean discard(Program program, String previewId) {
+		take(program, previewId);
 		return true;
 	}
 
-	private Pending find(Program program, String id) {
+	private synchronized Pending take(Program program, String id) {
 		Pending item = pending.get(id);
 		if (item == null || item.program() != program || !item.expires().isAfter(Instant.now())) {
 			throw McpException.notFound("No pending preview for this program");
 		}
+		pending.remove(id);
 		return item;
 	}
 
@@ -184,8 +185,12 @@ public final class EditReview {
 				yield change(op, str(address), key, symbol == null ? null : symbol.getName(), name,
 					() -> service.renameData(program, str(address), name));
 			}
-			case "set_decompiler_comment", "set_disassembly_comment" -> {
-				CommentType type = op.equals("set_decompiler_comment") ? CommentType.PRE : CommentType.EOL;
+			case "set_decompiler_comment", "set_disassembly_comment", "set_comment" -> {
+				CommentType type = switch (op) {
+					case "set_decompiler_comment" -> CommentType.PRE;
+					case "set_disassembly_comment" -> CommentType.EOL;
+					default -> commentType(required(edit, "comment_type"));
+				};
 				Address address = parseAddress(program, required(edit, "address"));
 				String comment = present(edit, "comment");
 				yield change(op, str(address), type.name() + ":" + address,
@@ -199,11 +204,81 @@ public final class EditReview {
 				yield change(op, address, "signature:" + address, function.getSignature().getPrototypeString(),
 					parsed.getPrototypeString(), () -> service.applyPrototype(program, function, parsed, monitor));
 			}
+			case "set_function_signature" -> signature(program, edit, monitor);
 			case "rename_variable", "set_local_variable_type" -> variable(program, edit, op, monitor);
 			case "define_struct", "define_enum" -> defineType(program, edit, op, stagedTypes);
 			case "apply_data_type" -> applyType(program, edit, stagedTypes);
 			default -> throw McpException.invalidParameter("Unsupported edit operation: " + op);
 		};
+	}
+
+	private Prepared signature(Program program, JsonObject edit, TaskMonitor monitor) {
+		Function function = functionAt(program, required(edit, "function_address"));
+		String address = str(function.getEntryPoint());
+		var signature = new FunctionDefinitionDataType(required(edit, "name"), program.getDataTypeManager());
+		signature.setReturnType(transferType(program, object(edit, "return_type")));
+		List<JsonObject> args = objects(edit, "parameters", 128, true);
+		ParameterDefinition[] parameters = new ParameterDefinition[args.size()];
+		for (int i = 0; i < args.size(); i++) {
+			JsonObject arg = args.get(i);
+			parameters[i] = new ParameterDefinitionImpl(optional(arg, "name"),
+				transferType(program, object(arg, "type")), null);
+		}
+		signature.setArguments(parameters);
+		signature.setVarArgs(flag(edit, "varargs"));
+		String convention = optional(edit, "calling_convention");
+		if (convention != null) {
+			try {
+				signature.setCallingConvention(convention);
+			}
+			catch (ghidra.util.exception.InvalidInputException e) {
+				throw McpException.invalidParameter("Unsupported calling convention: " + convention);
+			}
+		}
+		return change("set_function_signature", address, "signature:" + address,
+			function.getSignature().getPrototypeString(), signature.getPrototypeString(),
+			() -> service.applyPrototype(program, function, signature, monitor));
+	}
+
+	private static DataType transferType(Program program, JsonObject type) {
+		String path = required(type, "path");
+		DataType resolved;
+		try {
+			resolved = ProgramTypes.byPath(program, path);
+		}
+		catch (McpException e) {
+			if (!e.code().equals("NOT_FOUND")) {
+				throw e;
+			}
+			String name = required(type, "display_name");
+			if (!(name.endsWith("*") || name.contains("["))) {
+				throw e;
+			}
+			resolved = ProgramTypes.reference(program, name);
+		}
+		String layout = optional(type, "layout_signature");
+		if (resolved.getLength() != integer(type, "size") || "unsupported".equals(layout) ||
+				!Objects.equals(layout, ProgramTypes.layoutSignature(resolved))) {
+			throw McpException.conflict("Incompatible destination type " + path);
+		}
+		return resolved;
+	}
+
+	private static CommentType commentType(String name) {
+		try {
+			return CommentType.valueOf(name);
+		}
+		catch (IllegalArgumentException e) {
+			throw McpException.invalidParameter("Unknown comment type " + name);
+		}
+	}
+
+	private static JsonObject object(JsonObject source, String key) {
+		JsonElement value = source.get(key);
+		if (value == null || !value.isJsonObject()) {
+			throw McpException.invalidParameter(key + " must be an object");
+		}
+		return value.getAsJsonObject();
 	}
 
 	private Prepared variable(Program program, JsonObject edit, String op, TaskMonitor monitor) {
@@ -264,12 +339,13 @@ public final class EditReview {
 	private Prepared applyType(Program program, JsonObject edit, Map<String, DataType> staged) {
 		Address address = parseAddress(program, required(edit, "address"));
 		String name = required(edit, "type");
-		DataType type = staged.containsKey(name) ? staged.get(name) : ProgramTypes.reference(program, name);
+		boolean useStaged = staged.containsKey(name);
+		DataType type = useStaged ? staged.get(name) : ProgramTypes.reference(program, name);
 		boolean replace = flag(edit, "replace");
 		ProgramTypes.DataTarget target = ProgramTypes.destination(program, address, type, replace);
 		return change("apply_data_type", target.address(), "data:" + address, target.existingType(),
 			target, () -> service.write(program, "Apply data type", () -> {
-				DataType resolved = staged.containsKey(name) ? ProgramTypes.byPath(program, name) : type;
+				DataType resolved = useStaged ? ProgramTypes.byPath(program, name) : type;
 				ProgramTypes.DataTarget current = ProgramTypes.destination(program, address, resolved, replace);
 				Listing listing = program.getListing();
 				if (current.existingType() != null) {

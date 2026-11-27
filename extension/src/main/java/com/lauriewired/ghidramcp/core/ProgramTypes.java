@@ -1,5 +1,8 @@
 package com.lauriewired.ghidramcp.core;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 import com.google.gson.JsonObject;
@@ -56,6 +59,28 @@ public final class ProgramTypes {
 		return new TypeDetails(info(type), fields, values, truncated);
 	}
 
+	static String layoutSignature(DataType type) {
+		// Include the referred-to layout when transferring pointers to named structures.
+		if (type instanceof Pointer pointer && pointer.getDataType() != null) {
+			type = pointer.getDataType();
+		}
+		if (!(type instanceof Composite) && !(type instanceof ghidra.program.model.data.Enum)) {
+			return null;
+		}
+		TypeDetails details = inspect(type);
+		if (details.truncated()) {
+			return "unsupported";
+		}
+		try {
+			byte[] hash = MessageDigest.getInstance("SHA-256")
+				.digest(details.toString().getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(hash);
+		}
+		catch (NoSuchAlgorithmException e) {
+			throw new AssertionError(e);
+		}
+	}
+
 	private static TypeInfo info(DataType type) {
 		String kind = switch (type) {
 			case Structure ignored -> "struct";
@@ -109,7 +134,7 @@ public final class ProgramTypes {
 	private static DataType structure(Program program, JsonObject edit, String name, int size,
 			CategoryPath category) {
 		if (size < 1 || size > MAX_SIZE) {
-			throw McpException.invalidParameter("Structure size must be 1–1048576 bytes");
+			throw McpException.invalidParameter("Structure size must be 1â€“1048576 bytes");
 		}
 		StructureDataType type = new StructureDataType(category, name, size, program.getDataTypeManager());
 		record Field(int offset, int width, String name, DataType type) {}
@@ -167,7 +192,7 @@ public final class ProgramTypes {
 	static DataTarget destination(Program program, Address address, DataType type, boolean replace) {
 		int width = type.getLength();
 		if (width < 1 || width > MAX_SIZE) {
-			throw McpException.invalidParameter("Applying a data type requires a fixed size of 1–1048576 bytes");
+			throw McpException.invalidParameter("Applying a data type requires a fixed size of 1â€“1048576 bytes");
 		}
 		Address end;
 		try {

@@ -14,17 +14,18 @@ import java.util.concurrent.Executors;
 
 import com.lauriewired.ghidramcp.core.EditReview;
 import com.lauriewired.ghidramcp.core.FindingsRepository;
+import com.lauriewired.ghidramcp.core.FunctionSnapshots;
 import com.lauriewired.ghidramcp.core.ProgramTypes;
 import com.lauriewired.ghidramcp.core.GhidraAnalysisService;
 import com.lauriewired.ghidramcp.core.ListingAnalysis;
 import com.lauriewired.ghidramcp.core.PcodeAnalysis;
 import com.lauriewired.ghidramcp.core.McpException;
 import com.lauriewired.ghidramcp.core.ProgramProvider;
+import com.lauriewired.ghidramcp.core.ProgramRegistry;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import ghidra.framework.Application;
-import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.CommentType;
 import ghidra.program.model.listing.Program;
 import ghidra.util.Msg;
@@ -52,6 +53,7 @@ public final class BackendHttpServer {
 	private final GhidraAnalysisService service;
 	private final EditReview.Policy writePolicy;
 	private final EditReview reviews;
+	private final ProgramRegistry programs;
 	private final FindingsRepository findings = new FindingsRepository();
 	private final Map<String, Route> routes = new LinkedHashMap<>();
 	private HttpServer server;
@@ -62,6 +64,7 @@ public final class BackendHttpServer {
 		this.service = new GhidraAnalysisService(provider::runWrite);
 		this.writePolicy = EditReview.Policy.configured();
 		this.reviews = new EditReview(service, writePolicy);
+		this.programs = new ProgramRegistry(provider, writePolicy);
 		registerRoutes();
 	}
 
@@ -99,6 +102,7 @@ public final class BackendHttpServer {
 		TaskMonitor monitor = TaskMonitor.DUMMY;
 
 		routes.put("/health", new Route("GET", false, (q, p) -> health(p)));
+		routes.put("/programs", new Route("GET", false, (q, p) -> programs.list()));
 		get("/program_info", (q, p) -> service.getProgramInfo(p));
 
 		get("/functions", (q, p) -> service.listFunctions(p, q.optional("filter"), q.offset(), q.limit(100)));
@@ -110,6 +114,12 @@ public final class BackendHttpServer {
 		get("/data", (q, p) -> service.listDefinedData(p, q.offset(), q.limit(100)));
 		get("/strings", (q, p) -> service.listStrings(p, q.optional("filter"), q.offset(), q.limit(200)));
 
+		get("/function_snapshot", (q, p) -> FunctionSnapshots.read(service, p, q.required("address"),
+			Math.min(512, q.intParam("block_limit", 256)), Math.min(1200, q.intParam("edge_limit", 512)),
+			monitor));
+		get("/function_annotations", (q, p) -> FunctionSnapshots.annotations(p, q.required("address")));
+		post("/resolve_function_entries", (q, p) -> FunctionSnapshots.resolve(p, q.stringList("addresses", 250)));
+
 		get("/function_analysis", (q, p) -> service.analyzeFunction(p, q.required("address"),
 			q.flag("include_pseudocode"), q.intParam("range_limit", 100),
 			q.intParam("call_limit", 100), q.intParam("reference_limit", 100),
@@ -120,8 +130,8 @@ public final class BackendHttpServer {
 			q.optional("mask"), q.optional("start"), q.optional("end"), q.optional("block"),
 			q.limit(100), monitor));
 		get("/function", (q, p) -> service.getFunction(p, q.required("address")));
-		get("/current_address", (q, p) -> Map.of("address", currentAddress().toString()));
-		get("/current_function", (q, p) -> service.getFunctionContaining(p, currentAddress()));
+		get("/current_address", (q, p) -> Map.of("address", provider.getCurrentAddress(p).toString()));
+		get("/current_function", (q, p) -> service.getFunctionContaining(p, provider.getCurrentAddress(p)));
 		get("/decompile", (q, p) -> service.decompileByName(p, q.required("name"), monitor));
 		get("/decompile_function", (q, p) -> service.decompileByAddress(p, q.required("address"), monitor));
 		get("/disassemble_function", (q, p) -> service.disassemble(p, q.required("address"), q.offset(), q.limit(500)));
@@ -185,9 +195,6 @@ public final class BackendHttpServer {
 		});
 	}
 
-	private Address currentAddress() {
-		return provider.getCurrentAddress();
-	}
 
 	private Map<String, Object> health(Program program) {
 		Map<String, Object> health = new LinkedHashMap<>();
@@ -230,11 +237,17 @@ public final class BackendHttpServer {
 					path + " requires " + route.method());
 			}
 			Request request = Request.parse(exchange);
-			Program program = provider.getProgram();
-			if (route.needsProgram() && program == null) {
-				throw McpException.noProgram();
+			if (path.equals("/programs")) {
+				send(exchange, 200, Json.success(programs.list()));
+				return;
 			}
-			send(exchange, 200, Json.success(route.handler().handle(request, program)));
+			try (ProgramRegistry.Lease lease = programs.lease(request.optional("program_id"))) {
+				Program program = lease.program();
+				if (route.needsProgram() && program == null) {
+					throw McpException.noProgram();
+				}
+				send(exchange, 200, Json.success(route.handler().handle(request, program)));
+			}
 		}
 		catch (McpException e) {
 			send(exchange, e.status(), Json.error(e.code(), e.getMessage()));

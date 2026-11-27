@@ -135,7 +135,7 @@ public final class Model {
 	}
 
 	public record ReferencedData(String from, String to, String refType, String label, String type,
-			String value) {
+			String value, boolean valueTruncated) {
 	}
 
 	public record Pseudocode(String status, String code, String diagnostic, boolean truncated) {
@@ -152,7 +152,8 @@ public final class Model {
 	}
 
 	public record CfgEdge(String fromBlock, String instruction, String destination, String kind,
-			String flowType, boolean conditional, boolean computed, String destinationStatus) {
+			String flowType, boolean conditional, boolean computed, String destinationStatus,
+			String externalTargetKey) {
 	}
 
 	public record FunctionCfg(FunctionRef function, List<CfgBlock> blocks, List<CfgEdge> edges,
