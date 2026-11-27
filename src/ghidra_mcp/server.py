@@ -203,13 +203,23 @@ def create_server(
         direction: Literal["both", "callers", "callees"] = "both",
         offset: int = 0,
         limit: int = 100,
+        depth: int | None = None,
+        node_limit: int | None = None,
     ) -> Result:
-        """Function-level call graph, one level deep. Callers are call sites that reach this
-        function; callees are calls made from anywhere in its body, including indirect calls
-        (direct=false). offset/limit apply to each list separately."""
-        return get(
-            "function_calls", address=address, direction=direction, offset=offset, limit=limit
-        )
+        """Return one-hop call sites with independent caller and callee pages. Supply depth
+        (1–8) or node_limit (1–256) to include a bounded traversal and its unexpanded frontier."""
+        params: Result = dict(address=address, direction=direction, offset=offset, limit=limit)
+        if depth is not None:
+            params["depth"] = depth
+        if node_limit is not None:
+            params["node_limit"] = node_limit
+        return get("function_calls", **params)
+
+    @mcp.tool()
+    def get_stack_frame(address: str, include_inferred: bool = False, limit: int = 100) -> Result:
+        """Show database-defined stack slots and optionally decompiler-inferred stack storage."""
+        return get("stack_frame", address=address, include_inferred=str(include_inferred).lower(),
+                   limit=limit)
 
     # ---- Memory ----------------------------------------------------------------------------
 

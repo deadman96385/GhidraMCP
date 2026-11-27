@@ -63,6 +63,35 @@ public final class Model {
 			Page<Callee> callees) {
 	}
 
+	public record CallEdge(FunctionRef from, FunctionRef to, String target, String callSite,
+			String referenceType, boolean direct, boolean external) {
+	}
+
+	public record CallFrontier(FunctionRef function, String direction, int depth, String reason) {
+	}
+
+	public record CallTraversal(List<FunctionRef> nodes, List<CallEdge> edges,
+			List<CallFrontier> frontier, boolean frontierTruncated, int depthLimit, int nodeLimit) {
+	}
+
+	public record FunctionCallGraph(FunctionRef function, Page<Caller> callers,
+			Page<Callee> callees, CallTraversal graph) {
+	}
+
+	public record StackSlot(String name, int offset, int size, String storage, String type,
+			boolean parameter, String provenance, String firstUse) {
+	}
+
+	public record StackOverlap(StackSlot defined, StackSlot inferred, String reason) {
+	}
+
+	public record StackLayout(FunctionRef function, int frameSize, int localSize,
+			int parameterSize, int parameterOffset, int returnAddressOffset,
+			List<StackSlot> defined, List<StackSlot> inferred, List<StackOverlap> overlaps,
+			boolean definedTruncated, boolean inferredTruncated, boolean overlapsTruncated,
+			String diagnostic) {
+	}
+
 	public record BodyRange(String start, String end) {
 	}
 

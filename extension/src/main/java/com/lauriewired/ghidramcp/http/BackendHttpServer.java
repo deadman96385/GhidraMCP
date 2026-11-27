@@ -120,7 +120,12 @@ public final class BackendHttpServer {
 		get("/xrefs_to", (q, p) -> service.getXrefsTo(p, q.required("address"), q.offset(), q.limit(100)));
 		get("/xrefs_from", (q, p) -> service.getXrefsFrom(p, q.required("address"), q.offset(), q.limit(100)));
 		get("/function_xrefs", (q, p) -> service.getFunctionXrefs(p, q.optional("name"), q.optional("address"), q.offset(), q.limit(100)));
-		get("/function_calls", (q, p) -> service.getFunctionCalls(p, q.required("address"), q.optional("direction"), q.offset(), q.limit(100)));
+		get("/function_calls", (q, p) -> q.optional("depth") == null && q.optional("node_limit") == null
+			? service.getFunctionCalls(p, q.required("address"), q.optional("direction"), q.offset(), q.limit(100))
+			: service.traverseCalls(p, q.required("address"), q.optional("direction"), q.offset(), q.limit(100),
+				q.intParam("depth", 1), q.intParam("node_limit", 100)));
+		get("/stack_frame", (q, p) -> service.stackLayout(p, q.required("address"),
+			q.flag("include_inferred"), q.limit(100), monitor));
 		get("/read_memory", (q, p) -> service.readMemory(p, q.required("address"), q.intParam("length", 64)));
 
 		post("/rename_function", (q, p) -> service.renameFunctionByName(p, q.required("old_name"), q.required("new_name")));

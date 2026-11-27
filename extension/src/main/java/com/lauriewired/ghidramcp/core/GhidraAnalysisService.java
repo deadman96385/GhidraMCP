@@ -1,6 +1,13 @@
 package com.lauriewired.ghidramcp.core;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -388,6 +395,169 @@ public class GhidraAnalysisService {
 		Page<Caller> callers = dir.equals("callees") ? null : callers(program, f, offset, limit);
 		Page<Callee> callees = dir.equals("callers") ? null : callees(program, f, offset, limit);
 		return new FunctionCalls(ref(f), callers, callees);
+	}
+
+	public FunctionCallGraph traverseCalls(Program program, String address, String direction,
+			int offset, int limit, int depthLimit, int nodeLimit) {
+		if (depthLimit < 1 || depthLimit > 8 || nodeLimit < 1 || nodeLimit > 256) {
+			throw McpException.invalidParameter("depth must be 1–8 and node_limit must be 1–256");
+		}
+		FunctionCalls root = getFunctionCalls(program, address, direction, offset, limit);
+		Function function = functionAt(program, address);
+		Map<String, FunctionRef> nodes = new LinkedHashMap<>();
+		nodes.put(root.function().address(), root.function());
+		Set<CallEdge> edges = new LinkedHashSet<>();
+		Set<CallFrontier> frontier = new LinkedHashSet<>();
+		if (root.callers() != null) {
+			walkCalls(program, function, true, depthLimit, nodeLimit, nodes, edges, frontier);
+		}
+		if (root.callees() != null) {
+			walkCalls(program, function, false, depthLimit, nodeLimit, nodes, edges, frontier);
+		}
+		boolean frontierTruncated = frontier.size() > 512;
+		return new FunctionCallGraph(root.function(), root.callers(), root.callees(),
+			new CallTraversal(new ArrayList<>(nodes.values()), new ArrayList<>(edges),
+				frontier.stream().limit(512).toList(), frontierTruncated, depthLimit, nodeLimit));
+	}
+
+	private record Visit(Function function, int depth) {
+	}
+
+	private void walkCalls(Program program, Function root, boolean incoming, int depthLimit,
+			int nodeLimit, Map<String, FunctionRef> nodes, Set<CallEdge> edges,
+			Set<CallFrontier> frontier) {
+		String direction = incoming ? "callers" : "callees";
+		Set<String> scheduled = new HashSet<>();
+		ArrayDeque<Visit> visits = new ArrayDeque<>();
+		visits.add(new Visit(root, 0));
+		scheduled.add(str(root.getEntryPoint()));
+		while (!visits.isEmpty()) {
+			Visit visit = visits.remove();
+			FunctionRef from = ref(visit.function());
+			if (visit.depth() == depthLimit || edges.size() >= 2000) {
+				frontier.add(new CallFrontier(from, direction, visit.depth(),
+					visit.depth() == depthLimit ? "depth_limit" : "edge_limit"));
+				continue;
+			}
+			FunctionCalls oneHop = incoming
+				? new FunctionCalls(from, callers(program, visit.function(), 0, 200), null)
+				: new FunctionCalls(from, null, callees(program, visit.function(), 0, 200));
+			List<CallEdge> adjacent = new ArrayList<>();
+			if (incoming) {
+				if (oneHop.callers().hasMore()) {
+					frontier.add(new CallFrontier(from, direction, visit.depth(), "site_limit"));
+				}
+				for (Caller caller : oneHop.callers().items()) {
+					adjacent.add(new CallEdge(caller.caller(), from, from.address(), caller.callSite(),
+						caller.refType(), caller.direct(), visit.function().isExternal()));
+				}
+			}
+			else {
+				if (oneHop.callees().hasMore()) {
+					frontier.add(new CallFrontier(from, direction, visit.depth(), "site_limit"));
+				}
+				for (Callee callee : oneHop.callees().items()) {
+					Function target = callee.target() == null ? null : program.getFunctionManager()
+						.getFunctionAt(parseAddress(program, callee.target()));
+					adjacent.add(new CallEdge(from, refOrNull(target), callee.target(), callee.callSite(),
+						callee.refType(), callee.direct(), callee.external()));
+				}
+			}
+			for (CallEdge edge : adjacent) {
+				if (edges.size() >= 2000) {
+					frontier.add(new CallFrontier(from, direction, visit.depth(), "edge_limit"));
+					break;
+				}
+				FunctionRef next = incoming ? edge.from() : edge.to();
+				if (next != null && !nodes.containsKey(next.address()) && nodes.size() == nodeLimit) {
+					frontier.add(new CallFrontier(from, direction, visit.depth(), "node_limit"));
+					continue;
+				}
+				edges.add(edge);
+				if (next == null) {
+					continue;
+				}
+				nodes.putIfAbsent(next.address(), next);
+				if (!scheduled.add(next.address())) {
+					continue;
+				}
+				Function neighbor = program.getFunctionManager().getFunctionAt(
+					parseAddress(program, next.address()));
+				if (neighbor != null && !neighbor.isExternal()) {
+					visits.add(new Visit(neighbor, visit.depth() + 1));
+				}
+			}
+		}
+	}
+
+	public StackLayout stackLayout(Program program, String address, boolean includeInferred,
+			int limit, TaskMonitor monitor) {
+		Function function = functionAt(program, address);
+		StackFrame frame = function.getStackFrame();
+		Comparator<StackSlot> slotOrder = Comparator.comparingInt(StackSlot::offset)
+			.thenComparing(StackSlot::name).thenComparing(StackSlot::storage);
+		List<StackSlot> defined = Arrays.stream(frame.getStackVariables())
+			.flatMap(variable -> stackSlots(variable.getName(), variable.getVariableStorage(),
+				variable.getDataType(), variable instanceof Parameter, variable.getSource().toString(),
+				null).stream())
+			.sorted(slotOrder).toList();
+		List<StackSlot> inferred = List.of();
+		String diagnostic = null;
+		if (includeInferred) {
+			try {
+				inferred = withDecompiler(program, function, monitor, results -> {
+					List<StackSlot> slots = new ArrayList<>();
+					Iterator<HighSymbol> symbols = highFunction(results).getLocalSymbolMap().getSymbols();
+					while (symbols.hasNext()) {
+						HighSymbol symbol = symbols.next();
+						if (symbol.getSymbol() != null) {
+							continue;
+						}
+						slots.addAll(stackSlots(symbol.getName(), symbol.getStorage(), symbol.getDataType(),
+							symbol.isParameter(), "decompiler", str(symbol.getPCAddress())));
+					}
+					return slots.stream().sorted(slotOrder).toList();
+				});
+			}
+			catch (McpException e) {
+				diagnostic = excerpt(e.getMessage(), 4000);
+			}
+		}
+		limit = Math.max(1, Math.min(500, limit));
+		List<StackSlot> visibleDefined = defined.subList(0, Math.min(limit, defined.size()));
+		List<StackSlot> visibleInferred = inferred.subList(0, Math.min(limit, inferred.size()));
+		List<StackOverlap> overlaps = new ArrayList<>();
+		boolean moreOverlaps = defined.size() > limit || inferred.size() > limit;
+		outer: for (StackSlot inferredSlot : visibleInferred) {
+			for (StackSlot definedSlot : visibleDefined) {
+				if ((long) inferredSlot.offset() + inferredSlot.size() <= definedSlot.offset() ||
+						(long) definedSlot.offset() + definedSlot.size() <= inferredSlot.offset()) {
+					continue;
+				}
+				if (overlaps.size() == limit) {
+					moreOverlaps = true;
+					break outer;
+				}
+				boolean agrees = definedSlot.offset() == inferredSlot.offset() &&
+					definedSlot.size() == inferredSlot.size() &&
+					definedSlot.type().equals(inferredSlot.type()) &&
+					definedSlot.parameter() == inferredSlot.parameter();
+				overlaps.add(new StackOverlap(definedSlot, inferredSlot,
+					agrees ? "same_layout" : "overlapping_layout"));
+			}
+		}
+		return new StackLayout(ref(function), frame.getFrameSize(), frame.getLocalSize(),
+			frame.getParameterSize(), frame.getParameterOffset(), frame.getReturnAddressOffset(),
+			visibleDefined, visibleInferred, overlaps, defined.size() > limit, inferred.size() > limit,
+			moreOverlaps, diagnostic);
+	}
+
+	private static List<StackSlot> stackSlots(String name, VariableStorage storage, DataType type,
+			boolean parameter, String provenance, String firstUse) {
+		return Arrays.stream(storage.getVarnodes()).filter(node -> node.getAddress().isStackAddress())
+			.map(node -> new StackSlot(name, (int) node.getOffset(), node.getSize(),
+				storage.getSerializationString(), type.getPathName(), parameter, provenance,
+				firstUse)).toList();
 	}
 
 	private Page<Caller> callers(Program program, Function f, int offset, int limit) {

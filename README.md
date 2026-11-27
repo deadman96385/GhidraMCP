@@ -118,7 +118,8 @@ Use the same command and arguments in any of the client configs above. Add `--pr
 Use `get_function_analysis` for bounded listing facts and optional pseudocode, `get_function_cfg`
 for listing blocks and edges, and `find_bytes` for an inclusive memory range or named block.
 `find_bytes` accepts hexadecimal bytes and an optional same-length bit mask. A zero mask bit
-ignores the corresponding pattern bit.
+ignores the corresponding pattern bit. `get_stack_frame` can include decompiler-inferred slots.
+`get_function_calls` accepts optional `depth` and `node_limit` for broader traversal.
 
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
