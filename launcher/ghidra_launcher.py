@@ -23,6 +23,7 @@ import uuid
 
 from ghidra_mcp.backend import BackendError, DeferredBackend, GhidraBackend
 from ghidra_mcp.server import create_server
+from ghidra_mcp import profiles
 from mcp.server.fastmcp.exceptions import ToolError
 
 ROOT = Path.home() / ".ghidramcp"
@@ -96,7 +97,7 @@ class ManagedSession:
         self.lock = threading.Lock()
         self.finished = threading.Event()
         logs = Path(details["project_dir"]).parent / "logs"
-        logs.mkdir(exist_ok=True)
+        logs.mkdir(parents=True, exist_ok=True)
         self.log_path = logs / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.log"
         env = dict(os.environ)
         if java is not None:
@@ -109,6 +110,8 @@ class ManagedSession:
             command.extend(["--ghidra-install-dir", str(ghidra)])
         if java is not None:
             command.extend(["--java-home", str(java)])
+        if details.get("import_profile"):
+            command.extend(["--import-profile", json.dumps(details["import_profile"])])
         with self.log_path.open("w", encoding="utf-8") as log:
             self.process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
@@ -284,9 +287,14 @@ class SwitchingBackend:
             binary_path = self.state_dir / f"{checksum}-{name_key}" / "binary" / name
             if not binary_path.is_file():
                 raise BackendError("MISSING_PROJECT", "Supply a binary path or open the saved GUI project.")
-        return self.open(str(binary_path), keep_open=True, expected_hash=checksum, select=False)
+        saved_profile = manifest["identity"].get("import_profile")
+        if saved_profile is not None:
+            if not isinstance(saved_profile, dict) or profiles.profile_id(saved_profile) != manifest["identity"].get("profile_id"):
+                raise BackendError("INVALID_MANIFEST", "Inconsistent import profile identity.")
+        return self.open(str(binary_path), keep_open=True, expected_hash=checksum, select=False,
+                         resume_profile=saved_profile)
 
-    def open(self, path: str, keep_open: bool = False, *, expected_hash=None, select=True):
+    def open(self, path: str, keep_open: bool = False, *, expected_hash=None, select=True, import_profile=None, resume_profile=None):
         with self.lock:
             try:
                 details = snapshot(path, self.state_dir)
@@ -294,10 +302,20 @@ class SwitchingBackend:
                 raise BackendError("INVALID_PATH", str(exc)) from exc
             if expected_hash and details['sha256'] != expected_hash:
                 raise BackendError('TARGET_MISMATCH', 'Input bytes differ from the handoff.')
+            if import_profile is not None or resume_profile is not None:
+                try:
+                    profile = resume_profile if resume_profile is not None else profiles.canonical(
+                        import_profile, Path(details["snapshot"]).stat().st_size, details["sha256"])
+                except (ValueError, TypeError, KeyError, OSError) as error:
+                    raise BackendError("INVALID_PROFILE", str(error)) from error
+                folder = Path(details["project_dir"]).parent / "profiles" / profiles.profile_id(profile)
+                if resume_profile is not None and not (folder / "project/analysis.gpr").is_file():
+                    raise BackendError("MISSING_PROJECT", "Open the saved profile project explicitly.")
+                details.update(project_dir=str(folder / "project"), import_profile=profile)
             candidate = None
             for worker in self.workers.values():
                 status = worker.status()
-                if status["snapshot"] != details["snapshot"]:
+                if status["project_dir"] != details["project_dir"]:
                     continue
                 if status["status"] in {"ready", "loading"}:
                     candidate = worker
@@ -379,6 +397,7 @@ def run_worker(args):
     session = HeadlessSession(HeadlessOptions(
         binary=args.binary, project_dir=args.project, project_name="analysis",
         save=True, ghidra_install_dir=args.ghidra_install_dir,
+        import_profile=json.loads(args.import_profile) if args.import_profile else None,
     ), backend)
     stopped = threading.Event()
 
@@ -440,7 +459,7 @@ def build_server(router):
             raise ToolError(str(exc)) from exc
 
     @server.tool()
-    async def open_binary(path: str, keep_open: bool = False) -> dict:
+    async def open_binary(path: str, keep_open: bool = False, import_profile: dict | None = None) -> dict:
         """Open an absolute local binary path for headless Ghidra analysis; never execute it.
         Returns loading promptly. Poll get_binary_status until ready, then get_program_info.
         The new program becomes the default. Use keep_open to retain the previous worker and
@@ -448,7 +467,12 @@ def build_server(router):
         Projects persist by file hash and filename, so reopen restores saved annotations.
         Close the same managed project in another client before opening it here.
         """
-        return await control(router.open, path, keep_open)
+        return await control(lambda: router.open(path, keep_open, import_profile=import_profile))
+
+    @server.tool()
+    async def inspect_binary(path: str) -> dict:
+        """Identify native, managed CLR, mixed-mode or unknown input from its headers."""
+        return await asyncio.to_thread(profiles.inspect, path)
 
     @server.tool()
     async def get_binary_status(program_id: str | None = None) -> dict:
@@ -472,6 +496,7 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=ROOT / "managed-projects")
     parser.add_argument("--ghidra-install-dir", type=Path, default=GHIDRA)
     parser.add_argument("--java-home", type=Path, default=JAVA)
+    parser.add_argument("--import-profile", help=argparse.SUPPRESS)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--binary", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--project", type=Path, help=argparse.SUPPRESS)

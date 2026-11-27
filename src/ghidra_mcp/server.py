@@ -429,10 +429,11 @@ def create_server(
         query: str | None = None, address: str | None = None,
         status: Literal["open", "reviewed", "rejected"] | None = None,
         offset: int = 0, limit: int = 50,
-        program_id: str | None = None,
+        program_id: str | None = None, legacy: bool = False,
     ) -> Result:
         """Search saved findings by literal full-text phrase, address, or review status."""
-        return get("findings", program_id=program_id, query=query, address=address, status=status, offset=offset, limit=limit)
+        return get("findings", program_id=program_id, query=query, address=address, status=status, offset=offset, limit=limit,
+                   legacy="true" if legacy else None)
 
     @mcp.tool()
     def export_findings(

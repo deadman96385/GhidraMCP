@@ -23,7 +23,7 @@ public final class FindingsRepository {
 	public record Evidence(BinaryIdentity.Anchor anchor, String address, String label) {}
 	public record Finding(String id, BinaryIdentity binary, BinaryIdentity.Anchor anchor,
 			String address, String title, String body, String author, String status, String reviewer,
-			String createdAt, String updatedAt, List<Evidence> evidence, List<JsonObject> artifacts) {}
+			String createdAt, String updatedAt, List<Evidence> evidence, List<JsonObject> artifacts, String profileId) {}
 	public record SearchResult(List<Finding> items, int offset, boolean hasMore, Integer nextOffset) {}
 	public record ExportResult(String jsonl, int count, boolean hasMore, Integer nextOffset) {}
 	private record SavedEvidence(BinaryIdentity.Anchor anchor, String label) {}
@@ -34,6 +34,11 @@ public final class FindingsRepository {
 	public FindingsRepository() {
 		String setting = System.getenv("GHIDRA_MCP_FINDINGS_DB");
 		configuredPath = setting == null || setting.isBlank() ? null : Path.of(setting).toAbsolutePath();
+	}
+
+	private static String scope(Program program, BinaryIdentity binary) {
+		String profile = program.getOptions("GhidraMCP").getString("profile_id", "");
+		return profile.isEmpty() ? binary.key() : binary.key() + "|" + profile;
 	}
 
 	private Path databasePath() {
@@ -139,7 +144,7 @@ public final class FindingsRepository {
 						status, created_at, updated_at, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
 					""")) {
 			connection.setAutoCommit(false);
-			bind(sql, List.of(id, binary.key(), anchor.key(), JSON.toJson(anchor), title, body,
+			bind(sql, List.of(id, scope(program, binary), anchor.key(), JSON.toJson(anchor), title, body,
 				author, now, now, JSON.toJson(evidence)));
 			sql.executeUpdate();
 			try (PreparedStatement insert = connection.prepareStatement(
@@ -168,7 +173,7 @@ public final class FindingsRepository {
 					UPDATE findings SET status=?, reviewer=?, updated_at=? WHERE id=? AND binary_key=?
 					""")) {
 			connection.setAutoCommit(false);
-			bind(sql, List.of(status, reviewer, Instant.now().toString(), id, binary.key()));
+			bind(sql, List.of(status, reviewer, Instant.now().toString(), id, scope(program, binary)));
 			if (sql.executeUpdate() == 0) {
 				throw McpException.notFound("No finding with this ID for the selected binary");
 			}
@@ -192,10 +197,10 @@ public final class FindingsRepository {
 	}
 
 	public SearchResult search(Program program, String query, String address, String status,
-			int offset, int limit) {
+			int offset, int limit, boolean legacy) {
 		BinaryIdentity binary = BinaryIdentity.of(program);
 		List<Object> args = new ArrayList<>();
-		args.add(binary.key());
+		args.add(legacy ? binary.key() : scope(program, binary));
 		boolean fts = query != null && !query.isBlank();
 		StringBuilder sql = new StringBuilder("SELECT f.* FROM findings f ");
 		if (fts) {
@@ -239,7 +244,7 @@ public final class FindingsRepository {
 	}
 
 	public ExportResult export(Program program, String status, int offset, int limit) {
-		SearchResult page = search(program, null, null, status, offset, limit);
+		SearchResult page = search(program, null, null, status, offset, limit, false);
 		StringBuilder output = new StringBuilder();
 		for (Finding finding : page.items()) {
 			output.append(JSON.toJson(finding)).append('\n');
@@ -251,7 +256,7 @@ public final class FindingsRepository {
 			String id) throws SQLException {
 		try (PreparedStatement statement = connection.prepareStatement(
 				"SELECT * FROM findings WHERE id=? AND binary_key=?")) {
-			bind(statement, List.of(id, binary.key()));
+			bind(statement, List.of(id, scope(program, binary)));
 			try (ResultSet result = statement.executeQuery()) {
 				if (!result.next()) {
 					throw McpException.notFound("No finding with this ID for the selected binary");
@@ -277,7 +282,8 @@ public final class FindingsRepository {
 		return new Finding(row.getString("id"), binary, anchor, anchor.resolve(program),
 			row.getString("title"), row.getString("body"), row.getString("author"),
 			row.getString("status"), row.getString("reviewer"), row.getString("created_at"),
-			row.getString("updated_at"), evidence, artifacts);
+			row.getString("updated_at"), evidence, artifacts, row.getString("binary_key").equals(binary.key())
+				? null : program.getOptions("GhidraMCP").getString("profile_id", null));
 	}
 
 	private static BinaryIdentity.Anchor anchor(Program program, String address) {

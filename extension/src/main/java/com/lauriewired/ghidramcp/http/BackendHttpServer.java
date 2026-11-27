@@ -159,7 +159,7 @@ public final class BackendHttpServer {
 
 		get("/finding", (q, p) -> findings.get(p, q.required("id")));
 		get("/findings", (q, p) -> findings.search(p, q.optional("query"), q.optional("address"),
-			q.optional("status"), q.offset(), q.limit(50)));
+			q.optional("status"), q.offset(), q.limit(50), q.flag("legacy")));
 		get("/export_findings", (q, p) -> findings.export(p, q.optional("status"), q.offset(), q.limit(50)));
 		post("/create_finding", (q, p) -> findings.create(p, q.required("address"),
 			q.required("title"), q.required("body"), q.required("author"), q.optional("evidence"), q.optional("artifacts")));

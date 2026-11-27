@@ -38,6 +38,12 @@ public final class AnalysisContext {
         }
         var result = new TreeMap<String, Object>();
         result.put("binary", BinaryIdentity.of(program));
+        var options = program.getOptions("GhidraMCP");
+        var profile = options.getString("import_profile", null);
+        if (profile != null) {
+            result.put("profile_id", options.getString("profile_id", null));
+            result.put("import_profile", com.google.gson.JsonParser.parseString(profile));
+        }
         result.put("map_sha256", digest(new Gson().toJson(blocks).getBytes(StandardCharsets.UTF_8)));
         result.put("image_base", program.getImageBase().toString(true));
         return result;

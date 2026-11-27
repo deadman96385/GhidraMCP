@@ -30,6 +30,8 @@ def capture_finding(backend, target, finding_id):
     if None in addresses:
         raise BackendError("UNRESOLVED_ANCHOR", "A finding anchor cannot be resolved in this program.")
     anchors = [get(backend, target, "anchor_observation", address=a) for a in addresses if a]
+    if finding.get("profile_id") is None:
+        finding.pop("profile_id", None)
     attachments = finding.get("artifacts", [])
     if not attachments:
         finding.pop("artifacts", None)  # Preserve digests from v1 address-only handoffs.
@@ -71,6 +73,8 @@ def resume(backend, manifest, program_id, binary_path, artifact_paths=None):
         if not program_id:
             catalog = backend.request("GET", "programs")
             matches = [p["program_id"] for p in catalog["programs"] if p.get("sha256") == sha]
+            if binary_path is None:
+                matches = [pid for pid in matches if get(backend, pid, "analysis_context")["identity"] == identity]
             if binary_path is None and len(matches) > 1:
                 return outcome("ambiguous", "Select a program_id.", candidates=matches)
             if binary_path is None and matches:

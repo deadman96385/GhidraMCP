@@ -2,7 +2,7 @@
 
 Generated from MCP discovery with direct write policy. Use `get_session_capabilities` for the selected target.
 
-Input schema SHA-256: `1caeb4dc189f071fa171e493223cd75573fb629db084b9dcc886c47b2501da0e`
+Input schema SHA-256: `1b2f43c4f2144aec474481fdf183948993c76328629767b4ce257f4fcfa427b7`
 
 - `apply_edits(preview_id, program_id?)`
 - `close_binary(program_id?)`
@@ -33,6 +33,7 @@ Input schema SHA-256: `1caeb4dc189f071fa171e493223cd75573fb629db084b9dcc886c47b2
 - `get_xrefs_to(address, offset?, limit?, program_id?)`
 - `import_function_matches(reference_program_id, target_program_id, export)`
 - `infer_struct_fields(function_address, operation, operand?, depth?, node_limit?, time_ms?, program_id?)`
+- `inspect_binary(path)`
 - `list_classes(offset?, limit?, program_id?)`
 - `list_data_items(offset?, limit?, program_id?)`
 - `list_data_types(filter?, offset?, limit?, program_id?)`
@@ -44,7 +45,7 @@ Input schema SHA-256: `1caeb4dc189f071fa171e493223cd75573fb629db084b9dcc886c47b2
 - `list_programs()`
 - `list_segments(offset?, limit?, program_id?)`
 - `list_strings(offset?, limit?, filter?, program_id?)`
-- `open_binary(path, keep_open?)`
+- `open_binary(path, keep_open?, import_profile?)`
 - `preview_annotation_transfer(reference_program_id, reference_address, target_program_id, target_address, reference_sha256, target_sha256, names?, types?, comments?)`
 - `preview_edits(operations, program_id?)`
 - `read_memory(address, length?, program_id?)`
@@ -54,7 +55,7 @@ Input schema SHA-256: `1caeb4dc189f071fa171e493223cd75573fb629db084b9dcc886c47b2
 - `rename_variable(old_name, new_name, function_address?, function_name?, program_id?)`
 - `resume_handoff(manifest, program_id?, binary_path?, artifact_paths?)`
 - `review_finding(id, status, reviewer, program_id?)`
-- `search_findings(query?, address?, status?, offset?, limit?, program_id?)`
+- `search_findings(query?, address?, status?, offset?, limit?, program_id?, legacy?)`
 - `search_functions_by_name(query, offset?, limit?, program_id?)`
 - `set_decompiler_comment(address, comment, program_id?)`
 - `set_disassembly_comment(address, comment, program_id?)`

@@ -130,9 +130,9 @@ async def main():
             expected = {t.name: t.model_dump() for t in await create_server(GhidraBackend(url)).list_tools()}
             actual = {t.name: t.model_dump() for t in catalog}
             assert {k: actual[k] for k in expected} == expected
-            assert set(actual) - set(expected) == {"open_binary", "get_binary_status", "close_binary"}
+            assert set(actual) - set(expected) == {"open_binary", "get_binary_status", "close_binary", "inspect_binary"}
             assert (await call(session, "get_program_info"))["name"] == "GUI_TARGET"
-            passed("analysis schemas plus three lifecycle tools; GUI passthrough")
+            passed("analysis schemas plus launcher lifecycle and inspection tools; GUI passthrough")
 
             opened = await call(session, "open_binary", {"path": str(BINARY)})
             assert opened["status"] == "loading", opened

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ghidra_mcp.backend import DeferredBackend
+from ghidra_mcp import profiles
 
 logger = logging.getLogger("ghidra_mcp.headless")
 
@@ -33,6 +34,7 @@ class HeadlessOptions:
     extension_jar: Path | None = None
     language: str | None = None
     compiler: str | None = None
+    import_profile: dict | None = None
 
 
 def protect_stdout() -> None:
@@ -220,8 +222,17 @@ class HeadlessSession:
                 loader = loader.language(opts.language)
             if opts.compiler:
                 loader = loader.compiler(opts.compiler)
+            profile = opts.import_profile
+            if profile:
+                loader = loader.loaders(profiles.LOADERS[profile["loader"]])
+                if profile.get("language"):
+                    loader = loader.language(profile["language"])
+                if profile.get("compiler"):
+                    loader = loader.compiler(profile["compiler"])
             results = loader.load()
             try:
+                if profile:
+                    profiles.apply(results.getPrimary().getDomainObject(), profile, self._task_monitor())
                 program_path = results.getPrimary().save(self._task_monitor()).getPathname()
             finally:
                 results.close()
@@ -231,6 +242,10 @@ class HeadlessSession:
 
         self._program, self._consumer = pyghidra.consume_program(self._project, program_path)
 
+        if opts.import_profile:
+            observed = self._program.getOptions("GhidraMCP").getString("profile_id", "")
+            if observed != profiles.profile_id(opts.import_profile):
+                raise HeadlessError("Existing project does not match the requested import profile")
         if opts.analyze and (imported or not GhidraProgramUtilities.isAnalyzed(self._program)):
             self.backend.status = "analyzing"
             logger.info("Analyzing %s (this can take a while)", self._program.getName())
