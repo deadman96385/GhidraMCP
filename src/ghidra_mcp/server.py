@@ -8,7 +8,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from ghidra_mcp import comparison, capabilities as session_caps
+from ghidra_mcp import comparison, handoffs, capabilities as session_caps
 from ghidra_mcp.backend import BackendError, GhidraBackend
 
 CAP_GUI_CONTEXT = "gui_context"
@@ -65,6 +65,17 @@ def create_server(
         """Report selected backend state, policy and usable tools. Request detailed for names."""
         names = [tool.name for tool in await mcp.list_tools()]
         return session_caps.describe(backend, names, program_id, detailed, DIRECT_EDIT_TOOLS, GUI_ONLY_TOOLS)
+
+    @mcp.tool()
+    def create_handoff(program_id: str, finding_ids: list[str], observation: str,
+                       open_question: str, next_check: str) -> Result:
+        """Capture import identity, findings, live anchor bytes and the next question."""
+        return handoffs.create(backend, program_id, finding_ids, observation, open_question, next_check)
+
+    @mcp.tool()
+    def resume_handoff(manifest: Result, program_id: str | None = None, binary_path: str | None = None) -> Result:
+        """Resolve and verify a handoff in this client. Return fresh target and per-finding results."""
+        return handoffs.resume(backend, manifest, program_id, binary_path)
 
     # ---- Program ---------------------------------------------------------------------------
 

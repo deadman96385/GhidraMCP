@@ -2,12 +2,13 @@
 
 Generated from MCP discovery with direct write policy. Use `get_session_capabilities` for the selected target.
 
-Input schema SHA-256: `e1e8915de8eb253f7b865059baee739bd634b46b325837510e77e4dd0b73c72d`
+Input schema SHA-256: `229dfb55acb7fe54e47df28420c646199dbcec5452606c6385509b39081aea70`
 
 - `apply_edits(preview_id, program_id?)`
 - `close_binary(program_id?)`
 - `compare_functions(reference_program_id, reference_address, target_program_id, target_address, limit?)`
 - `create_finding(address, title, body, author, evidence?, program_id?)`
+- `create_handoff(program_id, finding_ids, observation, open_question, next_check)`
 - `decompile_function(name, program_id?)`
 - `decompile_function_by_address(address, program_id?)`
 - `disassemble_function(address, offset?, limit?, program_id?)`
@@ -51,6 +52,7 @@ Input schema SHA-256: `e1e8915de8eb253f7b865059baee739bd634b46b325837510e77e4dd0
 - `rename_function(old_name, new_name, program_id?)`
 - `rename_function_by_address(function_address, new_name, program_id?)`
 - `rename_variable(old_name, new_name, function_address?, function_name?, program_id?)`
+- `resume_handoff(manifest, program_id?, binary_path?)`
 - `review_finding(id, status, reviewer, program_id?)`
 - `search_findings(query?, address?, status?, offset?, limit?, program_id?)`
 - `search_functions_by_name(query, offset?, limit?, program_id?)`

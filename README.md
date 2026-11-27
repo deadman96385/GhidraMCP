@@ -161,6 +161,8 @@ A future LK harness can emit this format directly.
 
 Use `get_session_capabilities` to inspect the selected target. Pass `detailed=true` to list tools by availability. `CAPABILITIES.md` is the generated direct-policy launcher reference.
 
+Save a finding first. Call `create_handoff` with its ID, the explicit program ID, an observation, an open question and the next check. Save the returned JSON with the project or pass it to your task harness as a checkpoint artifact. Close the managed program and confirm the save. In a fresh client, call `resume_handoff` with the manifest. If it returns a loading handle, poll that ID and call resume again. Use the returned ID for subsequent reads. A changed hash, map, byte window, annotation or finding is reported separately from the recorded brief. A GUI recipient may supply the ID of an existing tab.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

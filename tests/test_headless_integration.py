@@ -71,6 +71,28 @@ def test_list_functions_pagination_and_filter(headless):
     assert {f["name"] for f in found["items"]} >= {"add_numbers", "mul_numbers"}
 
 
+def test_handoff_detects_project_byte_patch(analyzed_sample):
+    import jpype
+    _, backend, mcp, program = analyzed_sample
+    address = call(mcp, "list_strings", limit=1)["items"][0]["address"]
+    pid = backend.get("programs")["default_program_id"]
+    note = call(mcp, "create_finding", address=address, title="Anchor", body="Byte observation", author="test")
+    manifest = call(mcp, "create_handoff", program_id=pid, finding_ids=[note["id"]],
+                    observation="Read memory", open_question="Persisted?", next_check="Verify anchor")
+    at = program.getAddressFactory().getAddress(address)
+    memory = program.getMemory()
+    prior = int(memory.getByte(at))
+    try:
+        with transaction(program, "Patch fixture byte"):
+            memory.setByte(at, jpype.JByte(prior ^ 1))
+        checked = call(mcp, "resume_handoff", manifest=manifest, program_id=pid)
+        assert checked["status"] == "needs_review"
+        assert checked["checks"][0]["current"]["anchors"][0]["bytes_sha256"] != manifest["findings"][0]["anchors"][0]["bytes_sha256"]
+    finally:
+        with transaction(program, "Restore fixture byte"):
+            memory.setByte(at, jpype.JByte(prior))
+
+
 def test_decompile_by_name_and_address(headless):
     _, _, mcp = headless
     by_name = call(mcp, "decompile_function", name="compute")

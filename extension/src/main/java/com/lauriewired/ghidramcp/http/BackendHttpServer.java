@@ -103,6 +103,8 @@ public final class BackendHttpServer {
 
 		routes.put("/health", new Route("GET", false, (q, p) -> health(p)));
 		routes.put("/programs", new Route("GET", false, (q, p) -> programs.list()));
+		get("/analysis_context", (q, p) -> com.lauriewired.ghidramcp.core.AnalysisContext.describe(p));
+		get("/anchor_observation", (q, p) -> com.lauriewired.ghidramcp.core.AnalysisContext.observe(p, q.required("address")));
 		get("/program_info", (q, p) -> service.getProgramInfo(p));
 
 		get("/functions", (q, p) -> service.listFunctions(p, q.optional("filter"), q.offset(), q.limit(100)));

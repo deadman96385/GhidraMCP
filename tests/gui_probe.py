@@ -99,6 +99,12 @@ def _verify(directory):
                          if program["program_id"] != reference_id)
         assert backend.health()["write_policy"] == "review"
         assert backend.get("health", program_id=target_id)["program_id"] == target_id
+        from ghidra_mcp import handoffs
+        finding = backend.post("create_finding", program_id=reference_id, address=BRANCH,
+                               title="GUI handoff", body="Pinned tab", author="GUI")
+        brief = handoffs.create(backend, reference_id, [finding["id"]], "Observed entry", "Which tab?", "Reopen")
+        assert handoffs.resume(backend, brief, target_id, None)["status"] == "target_mismatch"
+        assert handoffs.resume(backend, brief, reference_id, None)["status"] == "verified"
 
         export = json.loads((directory / "inputs" / "matches.json").read_bytes())
         matches = import_matches(backend.get, backend.post, reference_id, target_id, export)

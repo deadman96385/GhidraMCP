@@ -274,12 +274,26 @@ class SwitchingBackend:
         if self.active is worker:
             self.active = None
 
-    def open(self, path: str, keep_open: bool = False):
+    def handoff_candidate(self, manifest, binary_path):
+        checksum = manifest["identity"]["binary"]["sha256"]
+        name = manifest.get("project_name", "")
+        if not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."}:
+            raise BackendError("INVALID_MANIFEST", "Invalid project filename.")
+        if binary_path is None:
+            name_key = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+            binary_path = self.state_dir / f"{checksum}-{name_key}" / "binary" / name
+            if not binary_path.is_file():
+                raise BackendError("MISSING_PROJECT", "Supply a binary path or open the saved GUI project.")
+        return self.open(str(binary_path), keep_open=True, expected_hash=checksum, select=False)
+
+    def open(self, path: str, keep_open: bool = False, *, expected_hash=None, select=True):
         with self.lock:
             try:
                 details = snapshot(path, self.state_dir)
             except (OSError, ValueError) as exc:
                 raise BackendError("INVALID_PATH", str(exc)) from exc
+            if expected_hash and details['sha256'] != expected_hash:
+                raise BackendError('TARGET_MISMATCH', 'Input bytes differ from the handoff.')
             candidate = None
             for worker in self.workers.values():
                 status = worker.status()
@@ -296,7 +310,8 @@ class SwitchingBackend:
                 self._remove(self.active)
 
             if candidate is not None:
-                self.active = candidate
+                if select:
+                    self.active = candidate
                 self.failure = None
                 return {**candidate.status(), "reused": True}
             if len(self.workers) >= self.MAX_WORKERS:
@@ -308,7 +323,8 @@ class SwitchingBackend:
                 if self.active is None:
                     self.failure = {"mode": "headless", "status": "failed", **details, "error": str(exc)}
                 raise BackendError("START_FAILED", str(exc)) from exc
-            self.active = worker
+            if select:
+                self.active = worker
             self.workers[worker.details["program_id"]] = worker
             self.failure = None
             return {**worker.status(), "reused": False,
