@@ -133,6 +133,11 @@ definition takes a name, storage size, and members with names and decimal or hex
 strings. Definitions can specify a category and explicit replacement. You can apply a newly
 defined type in the same batch using its full path.
 
+Findings live in SQLite under Ghidra's user settings directory. Set `GHIDRA_MCP_FINDINGS_DB`
+to share a specific database between GUI and headless processes. Findings tools work on
+the sidecar and can be used in read-only program sessions. Searches accept a literal full-text
+phrase, exact program address, or review status. `export_findings` returns paginated JSON Lines.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

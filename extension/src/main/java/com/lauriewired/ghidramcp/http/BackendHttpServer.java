@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.lauriewired.ghidramcp.core.EditReview;
+import com.lauriewired.ghidramcp.core.FindingsRepository;
 import com.lauriewired.ghidramcp.core.ProgramTypes;
 import com.lauriewired.ghidramcp.core.GhidraAnalysisService;
 import com.lauriewired.ghidramcp.core.ListingAnalysis;
@@ -51,6 +52,7 @@ public final class BackendHttpServer {
 	private final GhidraAnalysisService service;
 	private final EditReview.Policy writePolicy;
 	private final EditReview reviews;
+	private final FindingsRepository findings = new FindingsRepository();
 	private final Map<String, Route> routes = new LinkedHashMap<>();
 	private HttpServer server;
 	private ExecutorService executor;
@@ -142,6 +144,15 @@ public final class BackendHttpServer {
 		get("/stack_frame", (q, p) -> service.stackLayout(p, q.required("address"),
 			q.flag("include_inferred"), q.limit(100), monitor));
 		get("/read_memory", (q, p) -> service.readMemory(p, q.required("address"), q.intParam("length", 64)));
+
+		get("/finding", (q, p) -> findings.get(p, q.required("id")));
+		get("/findings", (q, p) -> findings.search(p, q.optional("query"), q.optional("address"),
+			q.optional("status"), q.offset(), q.limit(50)));
+		get("/export_findings", (q, p) -> findings.export(p, q.optional("status"), q.offset(), q.limit(50)));
+		post("/create_finding", (q, p) -> findings.create(p, q.required("address"),
+			q.required("title"), q.required("body"), q.required("author"), q.optional("evidence")));
+		post("/review_finding", (q, p) -> findings.review(p, q.required("id"),
+			q.required("status"), q.required("reviewer")));
 
 		get("/data_types", (q, p) -> ProgramTypes.list(p, q.optional("filter"), q.offset(), q.limit(100)));
 		get("/data_type", (q, p) -> ProgramTypes.inspect(ProgramTypes.byPath(p, q.required("path"))));

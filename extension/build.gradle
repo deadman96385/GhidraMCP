@@ -25,9 +25,23 @@ task distributeExtension {
 }
 
 repositories {
+	mavenCentral()
+}
+
+configurations {
+	findingsDriver
 }
 
 dependencies {
+	findingsDriver('org.xerial:sqlite-jdbc:3.51.2.0') { transitive = false }
+}
+
+// PyGhidra can load this single extension JAR directly, including the SQLite native libraries.
+jar {
+	inputs.files(configurations.findingsDriver)
+	from { configurations.findingsDriver.collect { zipTree(it) } }
+	exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'module-info.class',
+		'META-INF/versions/*/module-info.class'
 }
 
 buildExtension.exclude '.idea/**'

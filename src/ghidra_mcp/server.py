@@ -297,6 +297,44 @@ def create_server(
             """Discard an unapplied edit preview."""
             return post("discard_edits", preview_id=preview_id)
 
+    @mcp.tool()
+    def create_finding(
+        address: str, title: str, body: str, author: str,
+        evidence: list[dict[str, str]] | None = None,
+    ) -> Result:
+        """Save a finding for this binary. Each optional evidence link has an address and label."""
+        return post("create_finding", address=address, title=title, body=body, author=author,
+                    evidence=json.dumps(evidence, ensure_ascii=False) if evidence is not None else None)
+
+    @mcp.tool()
+    def review_finding(
+        id: str, status: Literal["open", "reviewed", "rejected"], reviewer: str,
+    ) -> Result:
+        """Set a finding's review status without editing the Ghidra program."""
+        return post("review_finding", id=id, status=status, reviewer=reviewer)
+
+    @mcp.tool()
+    def get_finding(id: str) -> Result:
+        """Read a saved finding and its evidence addresses for the selected binary."""
+        return get("finding", id=id)
+
+    @mcp.tool()
+    def search_findings(
+        query: str | None = None, address: str | None = None,
+        status: Literal["open", "reviewed", "rejected"] | None = None,
+        offset: int = 0, limit: int = 50,
+    ) -> Result:
+        """Search saved findings by literal full-text phrase, address, or review status."""
+        return get("findings", query=query, address=address, status=status, offset=offset, limit=limit)
+
+    @mcp.tool()
+    def export_findings(
+        status: Literal["open", "reviewed", "rejected"] | None = None,
+        offset: int = 0, limit: int = 50,
+    ) -> Result:
+        """Return a JSON Lines page with evidence provenance for this binary."""
+        return get("export_findings", status=status, offset=offset, limit=limit)
+
     # ---- Modifications ---------------------------------------------------------------------
 
     @mcp.tool()
