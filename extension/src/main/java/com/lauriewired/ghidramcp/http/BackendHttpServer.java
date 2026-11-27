@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.lauriewired.ghidramcp.core.GhidraAnalysisService;
+import com.lauriewired.ghidramcp.core.ListingAnalysis;
 import com.lauriewired.ghidramcp.core.McpException;
 import com.lauriewired.ghidramcp.core.ProgramProvider;
 import com.sun.net.httpserver.HttpExchange;
@@ -100,6 +101,15 @@ public final class BackendHttpServer {
 		get("/data", (q, p) -> service.listDefinedData(p, q.offset(), q.limit(100)));
 		get("/strings", (q, p) -> service.listStrings(p, q.optional("filter"), q.offset(), q.limit(200)));
 
+		get("/function_analysis", (q, p) -> service.analyzeFunction(p, q.required("address"),
+			q.flag("include_pseudocode"), q.intParam("range_limit", 100),
+			q.intParam("call_limit", 100), q.intParam("reference_limit", 100),
+			q.intParam("code_limit", 20000), monitor));
+		get("/function_cfg", (q, p) -> ListingAnalysis.cfg(p, q.required("address"),
+			q.intParam("block_limit", 256), q.intParam("edge_limit", 512), monitor));
+		get("/find_bytes", (q, p) -> ListingAnalysis.findBytes(p, q.required("pattern"),
+			q.optional("mask"), q.optional("start"), q.optional("end"), q.optional("block"),
+			q.limit(100), monitor));
 		get("/function", (q, p) -> service.getFunction(p, q.required("address")));
 		get("/current_address", (q, p) -> Map.of("address", currentAddress().toString()));
 		get("/current_function", (q, p) -> service.getFunctionContaining(p, currentAddress()));

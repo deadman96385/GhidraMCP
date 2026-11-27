@@ -151,6 +151,31 @@ def create_server(
         end-of-line comment)."""
         return get("disassemble_function", address=address, offset=offset, limit=limit)
 
+    @mcp.tool()
+    def get_function_analysis(
+        address: str, include_pseudocode: bool = False, range_limit: int = 100,
+        call_limit: int = 100, reference_limit: int = 100, code_limit: int = 20000,
+    ) -> Result:
+        """Summarize a function's body, signature, call sites, referenced data, and strings.
+        Request pseudocode to include the decompiler output and diagnostics."""
+        return get("function_analysis", address=address, include_pseudocode=str(include_pseudocode).lower(),
+                   range_limit=range_limit, call_limit=call_limit,
+                   reference_limit=reference_limit, code_limit=code_limit)
+
+    @mcp.tool()
+    def get_function_cfg(address: str, block_limit: int = 256, edge_limit: int = 512) -> Result:
+        """Return listing basic blocks and typed edges with the originating instruction."""
+        return get("function_cfg", address=address, block_limit=block_limit, edge_limit=edge_limit)
+
+    @mcp.tool()
+    def find_bytes(
+        pattern: str, mask: str | None = None, start: str | None = None,
+        end: str | None = None, block: str | None = None, limit: int = 100,
+    ) -> Result:
+        """Search an inclusive address range or named block for hex bytes. Mask bits set to zero
+        are ignored. Finds overlapping matches and skips uninitialized or unmapped bytes."""
+        return get("find_bytes", pattern=pattern, mask=mask, start=start, end=end, block=block, limit=limit)
+
     # ---- References ------------------------------------------------------------------------
 
     @mcp.tool()

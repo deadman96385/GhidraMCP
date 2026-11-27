@@ -18,6 +18,7 @@ import ghidra.app.services.DataTypeQueryService;
 import ghidra.app.util.parser.FunctionSignatureParser;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressIterator;
+import ghidra.program.model.address.AddressRange;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeConflictHandler;
 import ghidra.program.model.data.DataTypeManager;
@@ -247,6 +248,77 @@ public class GhidraAnalysisService {
 			}
 			return new Decompilation(ref(f), code, truncated);
 		});
+	}
+
+	public FunctionAnalysis analyzeFunction(Program program, String address, boolean includePseudocode,
+			int rangeLimit, int callLimit, int referenceLimit, int codeLimit, TaskMonitor monitor) {
+		Function function = functionAt(program, address);
+		List<BodyRange> ranges = new ArrayList<>();
+		rangeLimit = Page.clampLimit(rangeLimit);
+		boolean moreRanges = false;
+		for (AddressRange range : function.getBody()) {
+			if (ranges.size() == rangeLimit) {
+				moreRanges = true;
+				break;
+			}
+			ranges.add(new BodyRange(str(range.getMinAddress()), str(range.getMaxAddress())));
+		}
+		List<ReferencedData> strings = new ArrayList<>();
+		List<ReferencedData> data = new ArrayList<>();
+		boolean moreStrings = false;
+		boolean moreData = false;
+		referenceLimit = Math.min(500, Page.clampLimit(referenceLimit));
+		AddressIterator sources = program.getReferenceManager()
+			.getReferenceSourceIterator(function.getBody(), true);
+		int remaining = 50_000;
+		while (sources.hasNext() && remaining-- > 0 && !(moreStrings && moreData)) {
+			Address source = sources.next();
+			for (Reference reference : program.getReferenceManager().getReferencesFrom(source)) {
+				Address target = reference.getToAddress();
+				if (!reference.getReferenceType().isData() || !target.isMemoryAddress()) {
+					continue;
+				}
+				Data item = program.getListing().getDefinedDataContaining(target);
+				boolean string = item != null && item.hasStringValue();
+				List<ReferencedData> section = string ? strings : data;
+				if (section.size() >= referenceLimit) {
+					moreStrings |= string;
+					moreData |= !string;
+					continue;
+				}
+				section.add(new ReferencedData(str(source), str(target),
+					reference.getReferenceType().getName(), labelAt(program, target),
+					item == null ? null : item.getDataType().getDisplayName(),
+					item == null ? null : excerpt(string ? String.valueOf(item.getValue())
+							: item.getDefaultValueRepresentation(), 512)));
+			}
+		}
+		Pseudocode pseudocode = null;
+		if (includePseudocode) {
+			int limit = Math.max(1, Math.min(MAX_DECOMPILE_CHARS, codeLimit));
+			try {
+				pseudocode = withDecompiler(program, function, monitor, results -> {
+					var decompiled = results.getDecompiledFunction();
+					String code = decompiled == null ? null : decompiled.getC();
+					return new Pseudocode(code == null ? "unavailable" : "ok", excerpt(code, limit),
+						excerpt(results.getErrorMessage(), 4000), code != null && code.length() > limit);
+				});
+			}
+			catch (McpException e) {
+				pseudocode = new Pseudocode("failed", null, excerpt(e.getMessage(), 4000), false);
+			}
+		}
+		return new FunctionAnalysis(info(function), ranges, moreRanges,
+			callers(program, function, 0, callLimit), callees(program, function, 0, callLimit),
+			strings, data, moreStrings, moreData, sources.hasNext(), pseudocode);
+	}
+
+	static String excerpt(String value, int limit) {
+		if (value == null || value.length() <= limit) {
+			return value;
+		}
+		int end = Character.isHighSurrogate(value.charAt(limit - 1)) ? limit - 1 : limit;
+		return value.substring(0, end);
 	}
 
 	public Page<InstructionLine> disassemble(Program program, String address, int offset,
@@ -831,7 +903,7 @@ public class GhidraAnalysisService {
 		return new FunctionRef(f.getName(true), str(f.getEntryPoint()));
 	}
 
-	private static FunctionRef refOrNull(Function f) {
+	static FunctionRef refOrNull(Function f) {
 		return f != null ? ref(f) : null;
 	}
 
@@ -866,7 +938,7 @@ public class GhidraAnalysisService {
 		}
 	}
 
-	private static String str(Address addr) {
+	static String str(Address addr) {
 		return addr != null ? addr.toString() : null;
 	}
 

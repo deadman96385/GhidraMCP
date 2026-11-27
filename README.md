@@ -113,6 +113,13 @@ uvx --python 3.13 --from "ghidra-mcp[headless] @ git+https://github.com/LaurieWi
 
 Use the same command and arguments in any of the client configs above. Add `--project DIR` to keep the Ghidra project (and save changes) between runs. On macOS, build Ghidra's decompiler once with `support/gradle/gradlew buildNatives` from the Ghidra directory.
 
+# Analysis, review and multiple programs
+
+Use `get_function_analysis` for bounded listing facts and optional pseudocode, `get_function_cfg`
+for listing blocks and edges, and `find_bytes` for an inclusive memory range or named block.
+`find_bytes` accepts hexadecimal bytes and an optional same-length bit mask. A zero mask bit
+ignores the corresponding pattern bit.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

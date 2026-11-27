@@ -63,6 +63,41 @@ public final class Model {
 			Page<Callee> callees) {
 	}
 
+	public record BodyRange(String start, String end) {
+	}
+
+	public record ReferencedData(String from, String to, String refType, String label, String type,
+			String value) {
+	}
+
+	public record Pseudocode(String status, String code, String diagnostic, boolean truncated) {
+	}
+
+	public record FunctionAnalysis(FunctionInfo function, List<BodyRange> bodyRanges,
+			boolean bodyRangesTruncated, Page<Caller> callers, Page<Callee> callees,
+			List<ReferencedData> strings, List<ReferencedData> data, boolean stringsTruncated,
+			boolean dataTruncated, boolean referencesScanTruncated, Pseudocode pseudocode) {
+	}
+
+	public record CfgBlock(String id, String start, String end, List<String> instructions,
+			List<String> mnemonics) {
+	}
+
+	public record CfgEdge(String fromBlock, String instruction, String destination, String kind,
+			String flowType, boolean conditional, boolean computed, String destinationStatus) {
+	}
+
+	public record FunctionCfg(FunctionRef function, List<CfgBlock> blocks, List<CfgEdge> edges,
+			boolean blocksTruncated, boolean edgesTruncated, boolean instructionsTruncated) {
+	}
+
+	public record ByteMatch(String address, String bytes, FunctionRef function) {
+	}
+
+	public record ByteSearch(String start, String end, List<ByteMatch> matches, boolean truncated,
+			long skippedBytes) {
+	}
+
 	public record MemoryGap(String start, String end, String reason) {
 	}
 

@@ -80,6 +80,17 @@ public final class Request {
 		}
 	}
 
+	public boolean flag(String name) {
+		String value = optional(name);
+		if (value == null || "false".equalsIgnoreCase(value)) {
+			return false;
+		}
+		if ("true".equalsIgnoreCase(value)) {
+			return true;
+		}
+		throw McpException.invalidParameter(name + " must be true or false");
+	}
+
 	public int offset() {
 		return Math.max(0, intParam("offset", 0));
 	}
