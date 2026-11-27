@@ -123,6 +123,16 @@ ignores the corresponding pattern bit. `get_stack_frame` can include decompiler-
 `get_pcode` exposes raw and high views. Pass a high operation ID and `"output"` or the
 zero-based input index as a string to `trace_value` or `infer_struct_fields`.
 
+Set `GHIDRA_MCP_WRITE_POLICY` before starting Ghidra or its headless launcher. `direct` is the
+default. `review` requires a batch from `preview_edits` and an explicit `apply_edits` call.
+`read_only` blocks program edits. A program change after the preview requires a fresh preview.
+Browse program types with `list_data_types` and `get_data_type`. Batches accept existing edit
+operation names as well as `define_struct`, `define_enum`, and `apply_data_type`. A struct
+definition takes a name, size in bytes, and fields with name, offset, width, and type. An enum
+definition takes a name, storage size, and members with names and decimal or hexadecimal value
+strings. Definitions can specify a category and explicit replacement. You can apply a newly
+defined type in the same batch using its full path.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

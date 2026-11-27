@@ -23,7 +23,11 @@ public final class Request {
 	static Request parse(HttpExchange exchange) throws IOException {
 		Map<String, String> params = new HashMap<>();
 		decodeInto(exchange.getRequestURI().getRawQuery(), params);
-		byte[] body = exchange.getRequestBody().readAllBytes();
+		int maxBody = 1024 * 1024;
+		byte[] body = exchange.getRequestBody().readNBytes(maxBody + 1);
+		if (body.length > maxBody) {
+			throw new McpException("PAYLOAD_TOO_LARGE", 413, "Request exceeds 1 MiB");
+		}
 		if (body.length > 0) {
 			decodeInto(new String(body, StandardCharsets.UTF_8), params);
 		}

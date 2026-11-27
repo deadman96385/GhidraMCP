@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -10,6 +11,12 @@ from mcp.server.fastmcp.exceptions import ToolError
 from ghidra_mcp.backend import BackendError, GhidraBackend
 
 CAP_GUI_CONTEXT = "gui_context"
+
+DIRECT_EDIT_TOOLS = (
+    "rename_function_by_address", "rename_function", "rename_data", "rename_variable",
+    "set_function_prototype", "set_local_variable_type",
+    "set_decompiler_comment", "set_disassembly_comment",
+)
 
 GUI_ONLY_TOOLS = ("get_current_address", "get_current_function")
 
@@ -28,6 +35,7 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8081,
     capabilities: set[str] | None = None,
+    write_policy: str | None = None,
 ) -> FastMCP:
     """Builds the MCP server.
 
@@ -258,6 +266,37 @@ def create_server(
         bytes are shown as '??' and listed in `gaps`."""
         return get("read_memory", address=address, length=length)
 
+    @mcp.tool()
+    def list_data_types(filter: str | None = None, offset: int = 0, limit: int = 100) -> Result:
+        """List program data types with paths, kinds, and sizes."""
+        return get("data_types", filter=filter, offset=offset, limit=limit)
+
+    @mcp.tool()
+    def get_data_type(path: str) -> Result:
+        """Inspect a full data type path, including declared fields or enum members."""
+        return get("data_type", path=path)
+
+    if write_policy != "read_only":
+
+        @mcp.tool()
+        def preview_edits(operations: list[Result]) -> Result:
+            """Review a batch before applying it. Each object names an operation and its arguments.
+            Supports existing rename, prototype, local type and comment operations, define_struct
+            (name, category, size, fields with offset/width/name/type), define_enum (name, category,
+            size, values with name/value strings), and apply_data_type (address, type). Use replace
+            only to explicitly replace a compatible existing definition or exact data range."""
+            return post("preview_edits", operations=json.dumps(operations, ensure_ascii=False))
+
+        @mcp.tool()
+        def apply_edits(preview_id: str) -> Result:
+            """Approve and apply a reviewed batch to its original program in a single transaction."""
+            return post("apply_edits", preview_id=preview_id)
+
+        @mcp.tool()
+        def discard_edits(preview_id: str) -> Result:
+            """Discard an unapplied edit preview."""
+            return post("discard_edits", preview_id=preview_id)
+
     # ---- Modifications ---------------------------------------------------------------------
 
     @mcp.tool()
@@ -323,5 +362,9 @@ def create_server(
         """Set the end-of-line comment at an address (shown in the disassembly). An empty comment
         clears it."""
         return post("set_disassembly_comment", address=address, comment=comment)
+
+    if write_policy in {"read_only", "review"}:
+        for name in DIRECT_EDIT_TOOLS:
+            mcp.remove_tool(name)
 
     return mcp

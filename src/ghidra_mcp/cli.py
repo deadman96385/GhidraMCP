@@ -146,7 +146,8 @@ def run_gui(args: argparse.Namespace) -> None:
             program,
         )
         capabilities = set(health.get("capabilities", []))
-    mcp = create_server(backend, args.mcp_host, args.mcp_port, capabilities)
+    mcp = create_server(backend, args.mcp_host, args.mcp_port, capabilities,
+                        write_policy=(health or {}).get("write_policy"))
     serve(mcp, args)
 
 
@@ -175,7 +176,8 @@ def run_headless(args: argparse.Namespace) -> None:
         logger.error("%s", e)
         sys.exit(1)
 
-    mcp = create_server(backend, args.mcp_host, args.mcp_port, capabilities=set())
+    mcp = create_server(backend, args.mcp_host, args.mcp_port, capabilities=set(),
+                        write_policy=os.environ.get("GHIDRA_MCP_WRITE_POLICY") or None)
 
     def serve_then_stop() -> None:
         try:

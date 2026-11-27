@@ -72,7 +72,7 @@ public class GhidraAnalysisService {
 	}
 
 	@FunctionalInterface
-	private interface WriteAction<T> {
+	interface WriteAction<T> {
 		T run() throws Exception;
 	}
 
@@ -82,6 +82,7 @@ public class GhidraAnalysisService {
 	}
 
 	private final WriteExecutor writeExecutor;
+	private final ThreadLocal<Program> transactionProgram = new ThreadLocal<>();
 
 	public GhidraAnalysisService(WriteExecutor writeExecutor) {
 		this.writeExecutor = writeExecutor;
@@ -820,17 +821,24 @@ public class GhidraAnalysisService {
 
 	public PrototypeSet setFunctionPrototype(Program program, String functionAddress,
 			String prototype, DataTypeQueryService dataTypeService, TaskMonitor monitor) {
+		Function function = functionAt(program, functionAddress);
+		return applyPrototype(program, function, parsePrototype(program, function, prototype, dataTypeService), monitor);
+	}
+
+	FunctionDefinitionDataType parsePrototype(Program program, Function function, String prototype,
+			DataTypeQueryService dataTypeService) {
 		requireNonEmpty(prototype, "prototype");
-		Function f = functionAt(program, functionAddress);
-		FunctionDefinitionDataType signature;
 		try {
-			signature = new FunctionSignatureParser(program.getDataTypeManager(), dataTypeService)
-					.parse(f.getSignature(), prototype);
+			return new FunctionSignatureParser(program.getDataTypeManager(), dataTypeService)
+				.parse(function.getSignature(), prototype);
 		}
 		catch (Exception e) {
-			throw McpException.invalidParameter(
-				"Could not parse prototype '" + prototype + "': " + e.getMessage());
+			throw McpException.invalidParameter("Could not parse prototype: " + e.getMessage());
 		}
+	}
+
+	PrototypeSet applyPrototype(Program program, Function f, FunctionDefinitionDataType signature,
+			TaskMonitor monitor) {
 		return write(program, "Set function prototype", () -> {
 			ApplyFunctionSignatureCmd cmd = new ApplyFunctionSignatureCmd(f.getEntryPoint(),
 				signature, SourceType.USER_DEFINED, false, false,
@@ -923,31 +931,46 @@ public class GhidraAnalysisService {
 		return functionByName(program, name);
 	}
 
-	private <T> T write(Program program, String transactionName, WriteAction<T> action) {
+	<T> T write(Program program, String transactionName, WriteAction<T> action) {
+		Program active = transactionProgram.get();
+		if (active != null) {
+			if (active != program) {
+				throw McpException.failed("A review may write to only one program");
+			}
+			return performWrite(transactionName, action);
+		}
 		return writeExecutor.execute(() -> {
 			int tx = program.startTransaction(transactionName);
+			transactionProgram.set(program);
 			boolean commit = false;
 			try {
-				T result = action.run();
+				T result = performWrite(transactionName, action);
 				commit = true;
 				return result;
 			}
-			catch (McpException e) {
-				throw e;
-			}
-			catch (DuplicateNameException e) {
-				throw McpException.conflict(e.getMessage());
-			}
-			catch (InvalidInputException e) {
-				throw McpException.invalidParameter(e.getMessage());
-			}
-			catch (Exception e) {
-				throw McpException.failed(transactionName + " failed: " + e.getMessage(), e);
-			}
 			finally {
+				transactionProgram.remove();
 				program.endTransaction(tx, commit);
 			}
 		});
+	}
+
+	private static <T> T performWrite(String transactionName, WriteAction<T> action) {
+		try {
+			return action.run();
+		}
+		catch (McpException e) {
+			throw e;
+		}
+		catch (DuplicateNameException e) {
+			throw McpException.conflict(e.getMessage());
+		}
+		catch (InvalidInputException e) {
+			throw McpException.invalidParameter(e.getMessage());
+		}
+		catch (Exception e) {
+			throw McpException.failed(transactionName + " failed: " + e.getMessage(), e);
+		}
 	}
 
 	static <T> T withDecompiler(Program program, Function f, TaskMonitor monitor,

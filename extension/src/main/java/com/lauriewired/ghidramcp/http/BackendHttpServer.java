@@ -12,6 +12,8 @@ import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import com.lauriewired.ghidramcp.core.EditReview;
+import com.lauriewired.ghidramcp.core.ProgramTypes;
 import com.lauriewired.ghidramcp.core.GhidraAnalysisService;
 import com.lauriewired.ghidramcp.core.ListingAnalysis;
 import com.lauriewired.ghidramcp.core.PcodeAnalysis;
@@ -47,6 +49,8 @@ public final class BackendHttpServer {
 
 	private final ProgramProvider provider;
 	private final GhidraAnalysisService service;
+	private final EditReview.Policy writePolicy;
+	private final EditReview reviews;
 	private final Map<String, Route> routes = new LinkedHashMap<>();
 	private HttpServer server;
 	private ExecutorService executor;
@@ -54,6 +58,8 @@ public final class BackendHttpServer {
 	public BackendHttpServer(ProgramProvider provider) {
 		this.provider = provider;
 		this.service = new GhidraAnalysisService(provider::runWrite);
+		this.writePolicy = EditReview.Policy.configured();
+		this.reviews = new EditReview(service, writePolicy);
 		registerRoutes();
 	}
 
@@ -137,14 +143,20 @@ public final class BackendHttpServer {
 			q.flag("include_inferred"), q.limit(100), monitor));
 		get("/read_memory", (q, p) -> service.readMemory(p, q.required("address"), q.intParam("length", 64)));
 
-		post("/rename_function", (q, p) -> service.renameFunctionByName(p, q.required("old_name"), q.required("new_name")));
-		post("/rename_function_by_address", (q, p) -> service.renameFunctionByAddress(p, q.required("function_address"), q.required("new_name")));
-		post("/rename_data", (q, p) -> service.renameData(p, q.required("address"), q.required("new_name")));
-		post("/rename_variable", (q, p) -> service.renameVariable(p, q.optional("function_name"), q.optional("function_address"), q.required("old_name"), q.required("new_name"), monitor));
-		post("/set_decompiler_comment", (q, p) -> service.setComment(p, q.required("address"), q.present("comment"), CommentType.PRE));
-		post("/set_disassembly_comment", (q, p) -> service.setComment(p, q.required("address"), q.present("comment"), CommentType.EOL));
-		post("/set_function_prototype", (q, p) -> service.setFunctionPrototype(p, q.required("function_address"), q.required("prototype"), provider.getDataTypeService(), monitor));
-		post("/set_local_variable_type", (q, p) -> service.setLocalVariableType(p, q.required("function_address"), q.required("variable_name"), q.required("new_type"), monitor));
+		get("/data_types", (q, p) -> ProgramTypes.list(p, q.optional("filter"), q.offset(), q.limit(100)));
+		get("/data_type", (q, p) -> ProgramTypes.inspect(ProgramTypes.byPath(p, q.required("path"))));
+		post("/preview_edits", (q, p) -> reviews.preview(p, q.required("operations"), provider.getDataTypeService()));
+		post("/apply_edits", (q, p) -> reviews.apply(p, q.required("preview_id")));
+		post("/discard_edits", (q, p) -> Map.of("discarded", reviews.discard(p, q.required("preview_id"))));
+
+		directPost("/rename_function", (q, p) -> service.renameFunctionByName(p, q.required("old_name"), q.required("new_name")));
+		directPost("/rename_function_by_address", (q, p) -> service.renameFunctionByAddress(p, q.required("function_address"), q.required("new_name")));
+		directPost("/rename_data", (q, p) -> service.renameData(p, q.required("address"), q.required("new_name")));
+		directPost("/rename_variable", (q, p) -> service.renameVariable(p, q.optional("function_name"), q.optional("function_address"), q.required("old_name"), q.required("new_name"), monitor));
+		directPost("/set_decompiler_comment", (q, p) -> service.setComment(p, q.required("address"), q.present("comment"), CommentType.PRE));
+		directPost("/set_disassembly_comment", (q, p) -> service.setComment(p, q.required("address"), q.present("comment"), CommentType.EOL));
+		directPost("/set_function_prototype", (q, p) -> service.setFunctionPrototype(p, q.required("function_address"), q.required("prototype"), provider.getDataTypeService(), monitor));
+		directPost("/set_local_variable_type", (q, p) -> service.setLocalVariableType(p, q.required("function_address"), q.required("variable_name"), q.required("new_type"), monitor));
 	}
 
 	private void get(String path, Handler handler) {
@@ -153,6 +165,13 @@ public final class BackendHttpServer {
 
 	private void post(String path, Handler handler) {
 		routes.put(path, new Route("POST", true, handler));
+	}
+
+	private void directPost(String path, Handler handler) {
+		post(path, (request, program) -> {
+			writePolicy.requireDirect();
+			return handler.handle(request, program);
+		});
 	}
 
 	private Address currentAddress() {
@@ -165,6 +184,7 @@ public final class BackendHttpServer {
 		health.put("version", VERSION);
 		health.put("ghidra_version", Application.getApplicationVersion());
 		health.put("mode", provider.mode());
+		health.put("write_policy", writePolicy.wireName());
 		health.put("capabilities", new TreeSet<>(provider.capabilities()));
 		if (program != null) {
 			Map<String, Object> info = new LinkedHashMap<>();
