@@ -120,6 +120,8 @@ for listing blocks and edges, and `find_bytes` for an inclusive memory range or 
 `find_bytes` accepts hexadecimal bytes and an optional same-length bit mask. A zero mask bit
 ignores the corresponding pattern bit. `get_stack_frame` can include decompiler-inferred slots.
 `get_function_calls` accepts optional `depth` and `node_limit` for broader traversal.
+`get_pcode` exposes raw and high views. Pass a high operation ID and `"output"` or the
+zero-based input index as a string to `trace_value` or `infer_struct_fields`.
 
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory

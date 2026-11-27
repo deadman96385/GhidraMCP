@@ -221,6 +221,35 @@ def create_server(
         return get("stack_frame", address=address, include_inferred=str(include_inferred).lower(),
                    limit=limit)
 
+    @mcp.tool()
+    def get_pcode(
+        start: str, end: str | None = None, view: Literal["raw", "high"] = "raw",
+        offset: int = 0, limit: int = 100,
+    ) -> Result:
+        """Read instruction or high P-code in an inclusive address range. Use high operation IDs
+        with trace_value or infer_struct_fields within the same function."""
+        return get("pcode", start=start, end=end, view=view, offset=offset, limit=limit)
+
+    @mcp.tool()
+    def trace_value(
+        function_address: str, operation: str, operand: str = "output",
+        depth: int = 16, node_limit: int = 250, time_ms: int = 1000,
+    ) -> Result:
+        """Trace a high P-code output or zero-based input backward within a function.
+        Returns instruction evidence, merge inputs, and reasons for stopping."""
+        return get("trace_value", function_address=function_address, operation=operation,
+                   operand=operand, depth=depth, node_limit=node_limit, time_ms=time_ms)
+
+    @mcp.tool()
+    def infer_struct_fields(
+        function_address: str, operation: str, operand: str = "output",
+        depth: int = 16, node_limit: int = 250, time_ms: int = 1000,
+    ) -> Result:
+        """Infer candidate field offsets and widths from reads and writes through a selected
+        high P-code pointer. Returns observations without changing Ghidra data types."""
+        return get("infer_struct_fields", function_address=function_address, operation=operation,
+                   operand=operand, depth=depth, node_limit=node_limit, time_ms=time_ms)
+
     # ---- Memory ----------------------------------------------------------------------------
 
     @mcp.tool()

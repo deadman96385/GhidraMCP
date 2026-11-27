@@ -77,7 +77,7 @@ public class GhidraAnalysisService {
 	}
 
 	@FunctionalInterface
-	private interface DecompiledAction<T> {
+	interface DecompiledAction<T> {
 		T apply(DecompileResults results);
 	}
 
@@ -950,7 +950,7 @@ public class GhidraAnalysisService {
 		});
 	}
 
-	private static <T> T withDecompiler(Program program, Function f, TaskMonitor monitor,
+	static <T> T withDecompiler(Program program, Function f, TaskMonitor monitor,
 			DecompiledAction<T> action) {
 		DecompInterface decomp = new DecompInterface();
 		try {
@@ -972,7 +972,7 @@ public class GhidraAnalysisService {
 		}
 	}
 
-	private static HighFunction highFunction(DecompileResults results) {
+	static HighFunction highFunction(DecompileResults results) {
 		HighFunction hf = results.getHighFunction();
 		if (hf == null || hf.getLocalSymbolMap() == null) {
 			throw McpException.decompileFailed("Decompiler produced no high function");

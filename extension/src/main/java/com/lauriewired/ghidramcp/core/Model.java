@@ -92,6 +92,45 @@ public final class Model {
 			String diagnostic) {
 	}
 
+	public record PcodeStorage(String address, String space, String hexOffset, int size,
+			boolean constant) {
+	}
+
+	public record PcodeInstruction(String id, String address, String opcode, List<PcodeStorage> inputs,
+			PcodeStorage output) {
+	}
+
+	public record PcodeResult(String view, FunctionRef function, Page<PcodeInstruction> operations,
+			String diagnostic) {
+	}
+
+	public record TraceInput(int operand, Integer node, String reason) {
+	}
+
+	public record TraceNode(int id, PcodeStorage storage, String definition, String instruction,
+			String opcode, boolean merge, List<TraceInput> inputs, String stopReason) {
+	}
+
+	public record ValueTrace(FunctionRef function, int root, List<TraceNode> nodes,
+			List<String> limits) {
+	}
+
+	public record FieldSite(String address, String operation, String access) {
+	}
+
+	public record FieldCandidate(long offset, int width, List<FieldSite> sites) {
+	}
+
+	public record FieldConflict(long firstOffset, int firstWidth, long secondOffset, int secondWidth) {
+	}
+
+	public record UnresolvedAccess(String address, String operation, String opcode, String reason) {
+	}
+
+	public record InferredFields(FunctionRef function, List<FieldCandidate> fields,
+			List<FieldConflict> conflicts, List<UnresolvedAccess> unresolved, List<String> limits) {
+	}
+
 	public record BodyRange(String start, String end) {
 	}
 

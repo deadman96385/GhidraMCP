@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 
 import com.lauriewired.ghidramcp.core.GhidraAnalysisService;
 import com.lauriewired.ghidramcp.core.ListingAnalysis;
+import com.lauriewired.ghidramcp.core.PcodeAnalysis;
 import com.lauriewired.ghidramcp.core.McpException;
 import com.lauriewired.ghidramcp.core.ProgramProvider;
 import com.sun.net.httpserver.HttpExchange;
@@ -124,6 +125,14 @@ public final class BackendHttpServer {
 			? service.getFunctionCalls(p, q.required("address"), q.optional("direction"), q.offset(), q.limit(100))
 			: service.traverseCalls(p, q.required("address"), q.optional("direction"), q.offset(), q.limit(100),
 				q.intParam("depth", 1), q.intParam("node_limit", 100)));
+		get("/pcode", (q, p) -> PcodeAnalysis.read(p, q.required("start"), q.optional("end"),
+			q.required("view"), q.offset(), q.limit(100), monitor));
+		get("/trace_value", (q, p) -> PcodeAnalysis.trace(p, q.required("function_address"),
+			q.required("operation"), q.required("operand"), q.intParam("depth", 16),
+			q.intParam("node_limit", 250), q.intParam("time_ms", 1000), monitor));
+		get("/infer_struct_fields", (q, p) -> PcodeAnalysis.infer(p, q.required("function_address"),
+			q.required("operation"), q.required("operand"), q.intParam("depth", 16),
+			q.intParam("node_limit", 250), q.intParam("time_ms", 1000), monitor));
 		get("/stack_frame", (q, p) -> service.stackLayout(p, q.required("address"),
 			q.flag("include_inferred"), q.limit(100), monitor));
 		get("/read_memory", (q, p) -> service.readMemory(p, q.required("address"), q.intParam("length", 64)));
