@@ -169,6 +169,8 @@ The launcher accepts an optional `import_profile` on `open_binary`. Set `loader`
 
 Start a function inventory for a block or explicit entries with `start_function_inventory`. External functions are excluded, thunks are optional, and code-only selection defaults on. Pass the returned inventory ID and next cursor to `continue_function_inventory`. Reissuing a committed cursor returns the same page. `get_function_inventory` reads saved results after a target closes. Review counts are distinct selected functions at creation time. `include_code=true` additionally writes content-addressed pseudocode. The result includes the artifact root. Set `GHIDRA_MCP_INVENTORY_DIR` to share inventory state between clients. Its default is beside an explicitly configured findings database or in the user's `.ghidramcp/inventories` directory.
 
+Generate and check the client reference with `python tools/generate_capabilities.py CAPABILITIES.md` and its `--check` option. After building the extension and running `uv build`, stage the launcher, extension, wheel, source archive and reference together with `python tools/package_release.py dist/release`.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:
