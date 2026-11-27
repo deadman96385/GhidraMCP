@@ -98,6 +98,7 @@ def _verify(directory):
         target_id = next(program["program_id"] for program in catalog["programs"]
                          if program["program_id"] != reference_id)
         assert backend.health()["write_policy"] == "review"
+        assert backend.get("health", program_id=target_id)["program_id"] == target_id
 
         export = json.loads((directory / "inputs" / "matches.json").read_bytes())
         matches = import_matches(backend.get, backend.post, reference_id, target_id, export)

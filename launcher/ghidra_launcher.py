@@ -249,7 +249,10 @@ class SwitchingBackend:
                     return self._worker(program_id).request(method, endpoint, params)
                 return self.gui.request(method, endpoint, {**params, "program_id": program_id})
             if self.active is not None:
-                return self.active.request(method, endpoint, params)
+                data = self.active.request(method, endpoint, params)
+                if endpoint == "health":
+                    data = {**data, "program_id": self.active.details["program_id"]}
+                return data
             if self.failure is not None:
                 raise BackendError("HEADLESS_FAILED", self.failure["error"])
             return self.gui.request(method, endpoint, params)

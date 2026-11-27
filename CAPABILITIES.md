@@ -1,0 +1,61 @@
+# GhidraMCP launcher tools
+
+Generated from MCP discovery with direct write policy. Use `get_session_capabilities` for the selected target.
+
+Input schema SHA-256: `e1e8915de8eb253f7b865059baee739bd634b46b325837510e77e4dd0b73c72d`
+
+- `apply_edits(preview_id, program_id?)`
+- `close_binary(program_id?)`
+- `compare_functions(reference_program_id, reference_address, target_program_id, target_address, limit?)`
+- `create_finding(address, title, body, author, evidence?, program_id?)`
+- `decompile_function(name, program_id?)`
+- `decompile_function_by_address(address, program_id?)`
+- `disassemble_function(address, offset?, limit?, program_id?)`
+- `discard_edits(preview_id, program_id?)`
+- `export_findings(status?, offset?, limit?, program_id?)`
+- `find_bytes(pattern, mask?, start?, end?, block?, limit?, program_id?)`
+- `get_binary_status(program_id?)`
+- `get_current_address(program_id?)`
+- `get_current_function(program_id?)`
+- `get_data_type(path, program_id?)`
+- `get_finding(id, program_id?)`
+- `get_function_analysis(address, include_pseudocode?, range_limit?, call_limit?, reference_limit?, code_limit?, program_id?)`
+- `get_function_by_address(address, program_id?)`
+- `get_function_calls(address, direction?, offset?, limit?, depth?, node_limit?, program_id?)`
+- `get_function_cfg(address, block_limit?, edge_limit?, program_id?)`
+- `get_function_xrefs(name?, address?, offset?, limit?, program_id?)`
+- `get_pcode(start, end?, view?, offset?, limit?, program_id?)`
+- `get_program_info(program_id?)`
+- `get_session_capabilities(program_id?, detailed?)`
+- `get_stack_frame(address, include_inferred?, limit?, program_id?)`
+- `get_xrefs_from(address, offset?, limit?, program_id?)`
+- `get_xrefs_to(address, offset?, limit?, program_id?)`
+- `import_function_matches(reference_program_id, target_program_id, export)`
+- `infer_struct_fields(function_address, operation, operand?, depth?, node_limit?, time_ms?, program_id?)`
+- `list_classes(offset?, limit?, program_id?)`
+- `list_data_items(offset?, limit?, program_id?)`
+- `list_data_types(filter?, offset?, limit?, program_id?)`
+- `list_exports(offset?, limit?, program_id?)`
+- `list_functions(offset?, limit?, filter?, program_id?)`
+- `list_imports(offset?, limit?, program_id?)`
+- `list_methods(offset?, limit?, program_id?)`
+- `list_namespaces(offset?, limit?, program_id?)`
+- `list_programs()`
+- `list_segments(offset?, limit?, program_id?)`
+- `list_strings(offset?, limit?, filter?, program_id?)`
+- `open_binary(path, keep_open?)`
+- `preview_annotation_transfer(reference_program_id, reference_address, target_program_id, target_address, reference_sha256, target_sha256, names?, types?, comments?)`
+- `preview_edits(operations, program_id?)`
+- `read_memory(address, length?, program_id?)`
+- `rename_data(address, new_name, program_id?)`
+- `rename_function(old_name, new_name, program_id?)`
+- `rename_function_by_address(function_address, new_name, program_id?)`
+- `rename_variable(old_name, new_name, function_address?, function_name?, program_id?)`
+- `review_finding(id, status, reviewer, program_id?)`
+- `search_findings(query?, address?, status?, offset?, limit?, program_id?)`
+- `search_functions_by_name(query, offset?, limit?, program_id?)`
+- `set_decompiler_comment(address, comment, program_id?)`
+- `set_disassembly_comment(address, comment, program_id?)`
+- `set_function_prototype(function_address, prototype, program_id?)`
+- `set_local_variable_type(function_address, variable_name, new_type, program_id?)`
+- `trace_value(function_address, operation, operand?, depth?, node_limit?, time_ms?, program_id?)`

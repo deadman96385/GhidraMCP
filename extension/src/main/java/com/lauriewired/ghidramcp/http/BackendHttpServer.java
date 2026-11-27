@@ -200,6 +200,7 @@ public final class BackendHttpServer {
 		Map<String, Object> health = new LinkedHashMap<>();
 		health.put("status", "ok");
 		health.put("version", VERSION);
+		health.put("api_build", "agent-workflows-v1");
 		health.put("ghidra_version", Application.getApplicationVersion());
 		health.put("mode", provider.mode());
 		health.put("write_policy", writePolicy.wireName());
@@ -207,6 +208,9 @@ public final class BackendHttpServer {
 		if (program != null) {
 			Map<String, Object> info = new LinkedHashMap<>();
 			info.put("name", program.getName());
+			info.put("sha256", program.getExecutableSHA256());
+			info.put("image_base", program.getImageBase().toString());
+			health.put("program_id", programs.idOf(program));
 			info.put("project_path",
 				program.getDomainFile() != null ? program.getDomainFile().getPathname() : null);
 			info.put("language_id", program.getLanguageID().toString());

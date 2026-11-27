@@ -54,6 +54,11 @@ public final class ProgramRegistry {
 		return new ProgramList(programs, ids.get(current));
 	}
 
+	public synchronized String idOf(Program program) {
+		refresh();
+		return ids.get(program);
+	}
+
 	public synchronized Lease lease(String id) {
 		if (id == null) {
 			return new Lease(provider.getProgram());

@@ -8,7 +8,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from ghidra_mcp import comparison
+from ghidra_mcp import comparison, capabilities as session_caps
 from ghidra_mcp.backend import BackendError, GhidraBackend
 
 CAP_GUI_CONTEXT = "gui_context"
@@ -59,6 +59,12 @@ def create_server(
 
     def post(endpoint: str, **params: Any) -> Any:
         return call("POST", endpoint, **params)
+
+    @mcp.tool()
+    async def get_session_capabilities(program_id: str | None = None, detailed: bool = False) -> Result:
+        """Report selected backend state, policy and usable tools. Request detailed for names."""
+        names = [tool.name for tool in await mcp.list_tools()]
+        return session_caps.describe(backend, names, program_id, detailed, DIRECT_EDIT_TOOLS, GUI_ONLY_TOOLS)
 
     # ---- Program ---------------------------------------------------------------------------
 

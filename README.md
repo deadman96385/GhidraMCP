@@ -157,6 +157,10 @@ An export has `format` set to `ghidramcp.function-matches.v1`, `reference_sha256
 such as `evidence` or `provenance` travel with the match. A batch can contain up to 250 pairs.
 A future LK harness can emit this format directly.
 
+# Agent handoffs and project evidence
+
+Use `get_session_capabilities` to inspect the selected target. Pass `detailed=true` to list tools by availability. `CAPABILITIES.md` is the generated direct-policy launcher reference.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:
