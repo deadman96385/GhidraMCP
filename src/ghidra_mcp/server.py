@@ -8,7 +8,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from ghidra_mcp import comparison, handoffs, capabilities as session_caps
+from ghidra_mcp import artifacts as external_evidence, comparison, handoffs, capabilities as session_caps
 from ghidra_mcp.backend import BackendError, GhidraBackend
 
 CAP_GUI_CONTEXT = "gui_context"
@@ -73,9 +73,10 @@ def create_server(
         return handoffs.create(backend, program_id, finding_ids, observation, open_question, next_check)
 
     @mcp.tool()
-    def resume_handoff(manifest: Result, program_id: str | None = None, binary_path: str | None = None) -> Result:
+    def resume_handoff(manifest: Result, program_id: str | None = None, binary_path: str | None = None,
+                       artifact_paths: dict[str, str] | None = None) -> Result:
         """Resolve and verify a handoff in this client. Return fresh target and per-finding results."""
-        return handoffs.resume(backend, manifest, program_id, binary_path)
+        return handoffs.resume(backend, manifest, program_id, binary_path, artifact_paths)
 
     # ---- Program ---------------------------------------------------------------------------
 
@@ -397,11 +398,18 @@ def create_server(
     def create_finding(
         address: str, title: str, body: str, author: str,
         evidence: list[dict[str, str]] | None = None,
-        program_id: str | None = None,
+        program_id: str | None = None, artifacts: list[Result] | None = None,
     ) -> Result:
         """Save a finding for this binary. Each optional evidence link has an address and label."""
         return post("create_finding", program_id=program_id, address=address, title=title, body=body, author=author,
-                    evidence=json.dumps(evidence, ensure_ascii=False) if evidence is not None else None)
+                    evidence=json.dumps(evidence, ensure_ascii=False) if evidence is not None else None,
+                    artifacts=json.dumps(artifacts) if artifacts else None)
+
+    @mcp.tool()
+    def verify_finding_artifacts(id: str, artifact_paths: dict[str, str], program_id: str | None = None) -> Result:
+        """Verify local mapped files against stored digests and versioned locators."""
+        finding = get("finding", program_id=program_id, id=id)
+        return {"id": id, "checks": external_evidence.verify(finding.get("artifacts", []), artifact_paths)}
 
     @mcp.tool()
     def review_finding(

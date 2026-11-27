@@ -163,6 +163,8 @@ Use `get_session_capabilities` to inspect the selected target. Pass `detailed=tr
 
 Save a finding first. Call `create_handoff` with its ID, the explicit program ID, an observation, an open question and the next check. Save the returned JSON with the project or pass it to your task harness as a checkpoint artifact. Close the managed program and confirm the save. In a fresh client, call `resume_handoff` with the manifest. If it returns a loading handle, poll that ID and call resume again. Use the returned ID for subsequent reads. A changed hash, map, byte window, annotation or finding is reported separately from the recorded brief. A GUI recipient may supply the ID of an existing tab.
 
+An optional `artifacts` array on `create_finding` links local evidence. Each entry has a unique logical `name`, `kind`, `basis`, lowercase `sha256` and a `locator`. Supported locators are `file.v1`, `map-symbol.v1` with an exact whitespace-delimited `symbol`, `lines.v1` with inclusive one-based `start` and `end`, and `pcap-frame.v1` with a one-based `frame` in classic pcap. Other locator types round-trip as unresolved. Pass a name-to-path mapping via `artifact_paths` to resume or `verify_finding_artifacts`. Finding review status and the stated basis of the observation are independent.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

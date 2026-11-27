@@ -1,7 +1,7 @@
 """Portable project handoffs. All live reads are pinned to a single program."""
 import hashlib
 import json
-from pathlib import Path
+from . import artifacts
 import re
 
 from .backend import BackendError
@@ -30,7 +30,10 @@ def capture_finding(backend, target, finding_id):
     if None in addresses:
         raise BackendError("UNRESOLVED_ANCHOR", "A finding anchor cannot be resolved in this program.")
     anchors = [get(backend, target, "anchor_observation", address=a) for a in addresses if a]
-    return {"id": finding_id, "digest": digest(finding), "review_status": finding["status"],
+    attachments = finding.get("artifacts", [])
+    if not attachments:
+        finding.pop("artifacts", None)  # Preserve digests from v1 address-only handoffs.
+    return {**({"artifacts": attachments} if attachments else {}), "id": finding_id, "digest": digest(finding), "review_status": finding["status"],
             "anchors": anchors, "address": finding["address"]}
 
 
@@ -51,7 +54,7 @@ def outcome(status, action, **facts):
     return {"status": status, "next_action": action, **facts}
 
 
-def resume(backend, manifest, program_id, binary_path):
+def resume(backend, manifest, program_id, binary_path, artifact_paths=None):
     if manifest.get("format") != FORMAT:
         return outcome("unsupported_version", "Use a client supporting the manifest version.")
     identity = manifest.get("identity", {})
@@ -94,7 +97,10 @@ def resume(backend, manifest, program_id, binary_path):
                     status = "unverified"
                 else:
                     status = "verified"
-                checks.append({"id": expected["id"], "status": status, "current": actual})
+                linked = artifacts.verify(actual.get("artifacts", []), artifact_paths or {})
+                if status == "verified" and any(a["status"] != "verified" for a in linked):
+                    status = "unverified"
+                checks.append({"id": expected["id"], "status": status, "current": actual, "artifacts": linked})
             except BackendError as error:
                 checks.append({"id": expected["id"], "status": error.code.lower(), "detail": error.message})
         if ctx["revision"] != get(backend, program_id, "analysis_context")["revision"]:

@@ -162,7 +162,7 @@ public final class BackendHttpServer {
 			q.optional("status"), q.offset(), q.limit(50)));
 		get("/export_findings", (q, p) -> findings.export(p, q.optional("status"), q.offset(), q.limit(50)));
 		post("/create_finding", (q, p) -> findings.create(p, q.required("address"),
-			q.required("title"), q.required("body"), q.required("author"), q.optional("evidence")));
+			q.required("title"), q.required("body"), q.required("author"), q.optional("evidence"), q.optional("artifacts")));
 		post("/review_finding", (q, p) -> findings.review(p, q.required("id"),
 			q.required("status"), q.required("reviewer")));
 

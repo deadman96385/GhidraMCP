@@ -27,6 +27,17 @@ def test_fresh_client_verifies_handoff(tmp_path):
                                   author="A", program_id=pid)
             manifest = await mcp_call(a, "create_handoff", program_id=pid, finding_ids=[note["id"]],
                                       observation="Verified entry", open_question="Which build?", next_check="Read header")
+            import hashlib
+            log = tmp_path / "fixture.log"
+            log.write_bytes(b"entry verified\n")
+            external = {"name": "log", "kind": "log", "basis": "emulation",
+                        "sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
+                        "locator": {"type": "lines.v1", "start": 1, "end": 1}}
+            linked = await mcp_call(a, "create_finding", address=ENTRY, title="Log", body="Frame",
+                                    author="A", program_id=pid, artifacts=[external])
+            assert linked["artifacts"] == [external]
+            assert (await mcp_call(a, "verify_finding_artifacts", id=linked["id"],
+                                   artifact_paths={"log": str(log)}, program_id=pid))["checks"][0]["status"] == "verified"
             assert (await mcp_call(a, "close_binary", program_id=pid))["saved"]
         async with client("b.log") as b:
             other = (await mcp_call(b, "open_binary", path=str(ref)))["program_id"]

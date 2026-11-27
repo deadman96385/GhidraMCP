@@ -23,7 +23,7 @@ public final class FindingsRepository {
 	public record Evidence(BinaryIdentity.Anchor anchor, String address, String label) {}
 	public record Finding(String id, BinaryIdentity binary, BinaryIdentity.Anchor anchor,
 			String address, String title, String body, String author, String status, String reviewer,
-			String createdAt, String updatedAt, List<Evidence> evidence) {}
+			String createdAt, String updatedAt, List<Evidence> evidence, List<JsonObject> artifacts) {}
 	public record SearchResult(List<Finding> items, int offset, boolean hasMore, Integer nextOffset) {}
 	public record ExportResult(String jsonl, int count, boolean hasMore, Integer nextOffset) {}
 	private record SavedEvidence(BinaryIdentity.Anchor anchor, String label) {}
@@ -73,6 +73,11 @@ public final class FindingsRepository {
 					)
 					""");
 				sql.execute("""
+					CREATE TABLE IF NOT EXISTS finding_artifacts (
+						finding_id TEXT NOT NULL, name TEXT NOT NULL, artifact TEXT NOT NULL,
+						PRIMARY KEY(finding_id,name), FOREIGN KEY(finding_id) REFERENCES findings(id))
+					""");
+				sql.execute("""
 					CREATE INDEX IF NOT EXISTS findings_binary_anchor ON findings(binary_key, anchor_key)
 					""");
 				sql.execute("""
@@ -99,7 +104,7 @@ public final class FindingsRepository {
 	}
 
 	public Finding create(Program program, String address, String title, String body, String author,
-			String evidenceJson) {
+			String evidenceJson, String artifactJson) {
 		validateText("title", title, 256);
 		validateText("body", body, 8_000);
 		validateText("author", author, 128);
@@ -111,6 +116,21 @@ public final class FindingsRepository {
 				validateText("evidence label", label, 256);
 				return new SavedEvidence(anchor(program, EditReview.required(item, "address")), label);
 			}).toList();
+		List<JsonObject> artifacts = artifactJson == null || artifactJson.equals("[]") ? List.of()
+			: EditReview.parseObjects(artifactJson, 32);
+		Set<String> names = new HashSet<>();
+		for (JsonObject item : artifacts) {
+			String name = EditReview.required(item, "name");
+			validateText("artifact name", name, 128);
+			validateText("kind", EditReview.required(item, "kind"), 128);
+			validateText("basis", EditReview.required(item, "basis"), 64);
+			if (!names.add(name) || !EditReview.required(item, "sha256").matches("[0-9a-f]{64}")
+					|| !item.has("locator") || !item.get("locator").isJsonObject()
+					|| item.toString().length() > 8192) {
+				throw McpException.invalidParameter("Invalid or duplicate artifact reference");
+			}
+			validateText("locator type", EditReview.required(item.getAsJsonObject("locator"), "type"), 80);
+		}
 		String id = UUID.randomUUID().toString();
 		String now = Instant.now().toString();
 		try (Connection connection = connect();
@@ -118,10 +138,21 @@ public final class FindingsRepository {
 					INSERT INTO findings (id, binary_key, anchor_key, anchor, title, body, author,
 						status, created_at, updated_at, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
 					""")) {
+			connection.setAutoCommit(false);
 			bind(sql, List.of(id, binary.key(), anchor.key(), JSON.toJson(anchor), title, body,
 				author, now, now, JSON.toJson(evidence)));
 			sql.executeUpdate();
-			return byId(connection, program, binary, id);
+			try (PreparedStatement insert = connection.prepareStatement(
+					"INSERT INTO finding_artifacts (finding_id,name,artifact) VALUES (?,?,?)")) {
+				for (JsonObject item : artifacts) {
+					bind(insert, List.of(id, item.get("name").getAsString(), JSON.toJson(item)));
+					insert.addBatch();
+				}
+				insert.executeBatch();
+			}
+			Finding result = byId(connection, program, binary, id);
+			connection.commit();
+			return result;
 		}
 		catch (IOException | SQLException e) {
 			throw storeFailure(e);
@@ -235,10 +266,18 @@ public final class FindingsRepository {
 		SavedEvidence[] saved = JSON.fromJson(row.getString("evidence"), SavedEvidence[].class);
 		List<Evidence> evidence = Arrays.stream(saved).map(item ->
 			new Evidence(item.anchor(), item.anchor().resolve(program), item.label())).toList();
+		List<JsonObject> artifacts = new ArrayList<>();
+		try (PreparedStatement sql = row.getStatement().getConnection().prepareStatement(
+				"SELECT artifact FROM finding_artifacts WHERE finding_id=? ORDER BY name")) {
+			sql.setString(1, row.getString("id"));
+			try (ResultSet items = sql.executeQuery()) {
+				while (items.next()) artifacts.add(JSON.fromJson(items.getString(1), JsonObject.class));
+			}
+		}
 		return new Finding(row.getString("id"), binary, anchor, anchor.resolve(program),
 			row.getString("title"), row.getString("body"), row.getString("author"),
 			row.getString("status"), row.getString("reviewer"), row.getString("created_at"),
-			row.getString("updated_at"), evidence);
+			row.getString("updated_at"), evidence, artifacts);
 	}
 
 	private static BinaryIdentity.Anchor anchor(Program program, String address) {
