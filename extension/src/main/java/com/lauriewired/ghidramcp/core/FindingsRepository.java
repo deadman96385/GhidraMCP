@@ -243,6 +243,26 @@ public final class FindingsRepository {
 		}
 	}
 
+	public Set<ghidra.program.model.address.Address> reviewedFunctions(Program program) {
+		var result = new HashSet<ghidra.program.model.address.Address>();
+		try (Connection connection = connect(); PreparedStatement sql = connection.prepareStatement(
+				"SELECT anchor FROM findings WHERE binary_key=? AND status='reviewed'")) {
+			sql.setString(1, scope(program, BinaryIdentity.of(program)));
+			try (ResultSet rows = sql.executeQuery()) {
+				while (rows.next()) {
+					String address = JSON.fromJson(rows.getString(1), BinaryIdentity.Anchor.class).resolve(program);
+					if (address == null) continue;
+					var fn = program.getFunctionManager().getFunctionContaining(
+						GhidraAnalysisService.parseAddress(program, address));
+					if (fn != null) result.add(fn.getEntryPoint());
+				}
+			}
+			return result;
+		} catch (IOException | SQLException e) {
+			throw storeFailure(e);
+		}
+	}
+
 	public ExportResult export(Program program, String status, int offset, int limit) {
 		SearchResult page = search(program, null, null, status, offset, limit, false);
 		StringBuilder output = new StringBuilder();

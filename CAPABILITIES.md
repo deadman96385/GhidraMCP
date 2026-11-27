@@ -2,11 +2,12 @@
 
 Generated from MCP discovery with direct write policy. Use `get_session_capabilities` for the selected target.
 
-Input schema SHA-256: `1b2f43c4f2144aec474481fdf183948993c76328629767b4ce257f4fcfa427b7`
+Input schema SHA-256: `9b9d5ad161a37b7ca21d0db40057675590ff753e1ed7228f9f5446fd9aca3548`
 
 - `apply_edits(preview_id, program_id?)`
 - `close_binary(program_id?)`
 - `compare_functions(reference_program_id, reference_address, target_program_id, target_address, limit?)`
+- `continue_function_inventory(inventory_id, cursor, limit?, program_id?)`
 - `create_finding(address, title, body, author, evidence?, program_id?, artifacts?)`
 - `create_handoff(program_id, finding_ids, observation, open_question, next_check)`
 - `decompile_function(name, program_id?)`
@@ -24,6 +25,7 @@ Input schema SHA-256: `1b2f43c4f2144aec474481fdf183948993c76328629767b4ce257f4fc
 - `get_function_by_address(address, program_id?)`
 - `get_function_calls(address, direction?, offset?, limit?, depth?, node_limit?, program_id?)`
 - `get_function_cfg(address, block_limit?, edge_limit?, program_id?)`
+- `get_function_inventory(inventory_id, offset?, limit?)`
 - `get_function_xrefs(name?, address?, offset?, limit?, program_id?)`
 - `get_pcode(start, end?, view?, offset?, limit?, program_id?)`
 - `get_program_info(program_id?)`
@@ -61,5 +63,6 @@ Input schema SHA-256: `1b2f43c4f2144aec474481fdf183948993c76328629767b4ce257f4fc
 - `set_disassembly_comment(address, comment, program_id?)`
 - `set_function_prototype(function_address, prototype, program_id?)`
 - `set_local_variable_type(function_address, variable_name, new_type, program_id?)`
+- `start_function_inventory(program_id?, addresses?, block?, include_thunks?, code_only?, include_code?)`
 - `trace_value(function_address, operation, operand?, depth?, node_limit?, time_ms?, program_id?)`
 - `verify_finding_artifacts(id, artifact_paths, program_id?)`

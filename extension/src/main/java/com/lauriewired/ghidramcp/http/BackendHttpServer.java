@@ -103,6 +103,9 @@ public final class BackendHttpServer {
 
 		routes.put("/health", new Route("GET", false, (q, p) -> health(p)));
 		routes.put("/programs", new Route("GET", false, (q, p) -> programs.list()));
+		post("/inventory_selection", (q, p) -> com.lauriewired.ghidramcp.core.FunctionInventory.select(
+			p, findings, q.optional("addresses") == null ? null : q.stringList("addresses", 1000),
+			q.optional("block"), q.flag("include_thunks"), q.flag("code_only")));
 		get("/analysis_context", (q, p) -> com.lauriewired.ghidramcp.core.AnalysisContext.describe(p));
 		get("/anchor_observation", (q, p) -> com.lauriewired.ghidramcp.core.AnalysisContext.observe(p, q.required("address")));
 		get("/program_info", (q, p) -> service.getProgramInfo(p));

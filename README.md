@@ -167,6 +167,8 @@ An optional `artifacts` array on `create_finding` links local evidence. Each ent
 
 The launcher accepts an optional `import_profile` on `open_binary`. Set `loader` to `raw`, `pe` or `elf`. Raw inputs require a Ghidra language ID. Optional fields include `compiler`, `image_base`, `original_path` and descriptive `transformation` metadata. Each named range has `name`, `kind` (`code` or `data`), `offset`, `length` and `address`. Use integers or 0x-prefixed strings. Raw ranges define the mapping. PE and ELF ranges must match existing file-backed blocks. Managed projects and findings for custom profiles have distinct identities. From a profiled program, `search_findings(legacy=true)` lists the unprofiled findings for the same binary/language/compiler. Inspect a file's native or CLR format before importing it with `inspect_binary`.
 
+Start a function inventory for a block or explicit entries with `start_function_inventory`. External functions are excluded, thunks are optional, and code-only selection defaults on. Pass the returned inventory ID and next cursor to `continue_function_inventory`. Reissuing a committed cursor returns the same page. `get_function_inventory` reads saved results after a target closes. Review counts are distinct selected functions at creation time. `include_code=true` additionally writes content-addressed pseudocode. The result includes the artifact root. Set `GHIDRA_MCP_INVENTORY_DIR` to share inventory state between clients. Its default is beside an explicitly configured findings database or in the user's `.ghidramcp/inventories` directory.
+
 # Building from Source
 1. Set `GHIDRA_INSTALL_DIR` to your Ghidra 12.1.4 directory
 2. Build the extension with Gradle (Java 21) by running:

@@ -8,7 +8,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from ghidra_mcp import artifacts as external_evidence, comparison, handoffs, capabilities as session_caps
+from ghidra_mcp import artifacts as external_evidence, comparison, handoffs, inventory, capabilities as session_caps
 from ghidra_mcp.backend import BackendError, GhidraBackend
 
 CAP_GUI_CONTEXT = "gui_context"
@@ -77,6 +77,24 @@ def create_server(
                        artifact_paths: dict[str, str] | None = None) -> Result:
         """Resolve and verify a handoff in this client. Return fresh target and per-finding results."""
         return handoffs.resume(backend, manifest, program_id, binary_path, artifact_paths)
+
+    @mcp.tool()
+    def start_function_inventory(program_id: str | None = None, addresses: list[str] | None = None,
+                                 block: str | None = None, include_thunks: bool = False,
+                                 code_only: bool = True, include_code: bool = False) -> Result:
+        """Freeze an address-ordered selection and reviewed-function count for resumable export."""
+        return inventory.start(backend, program_id, addresses, block, include_thunks, code_only, include_code)
+
+    @mcp.tool()
+    def continue_function_inventory(inventory_id: str, cursor: str, limit: int = 5,
+                                    program_id: str | None = None) -> Result:
+        """Process or replay a bounded page, verifying program and selection before continuing."""
+        return inventory.advance(backend, inventory_id, cursor, limit, program_id)
+
+    @mcp.tool()
+    def get_function_inventory(inventory_id: str, offset: int = 0, limit: int = 25) -> Result:
+        """Inspect persisted inventory totals and committed entries, including stale inventories."""
+        return inventory.inspect(inventory_id, offset, limit)
 
     # ---- Program ---------------------------------------------------------------------------
 

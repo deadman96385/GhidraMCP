@@ -2,7 +2,7 @@
 from . import __version__
 from .backend import BackendError
 
-LOCAL = {"inspect_binary", "open_binary", "get_binary_status", "close_binary", "get_session_capabilities"}
+LOCAL = {"get_function_inventory", "inspect_binary", "open_binary", "get_binary_status", "close_binary", "get_session_capabilities"}
 REVIEWS = {"preview_edits", "apply_edits", "discard_edits", "preview_annotation_transfer"}
 
 

@@ -38,6 +38,8 @@ def test_fresh_client_verifies_handoff(tmp_path):
             assert linked["artifacts"] == [external]
             assert (await mcp_call(a, "verify_finding_artifacts", id=linked["id"],
                                    artifact_paths={"log": str(log)}, program_id=pid))["checks"][0]["status"] == "verified"
+            run = await mcp_call(a, "start_function_inventory", program_id=pid, addresses=[ENTRY], include_code=True)
+            assert run["total"] == 1
             assert (await mcp_call(a, "close_binary", program_id=pid))["saved"]
         async with client("b.log") as b:
             other = (await mcp_call(b, "open_binary", path=str(ref)))["program_id"]
@@ -49,6 +51,9 @@ def test_fresh_client_verifies_handoff(tmp_path):
             verified = await mcp_call(b, "resume_handoff", manifest=manifest, program_id=fresh)
             assert verified["status"] == "verified" and fresh != pid
             assert verified["recorded"]["open_question"] == "Which build?"
+            page = await mcp_call(b, "continue_function_inventory", inventory_id=run["inventory_id"],
+                                  cursor=run["next_cursor"], program_id=fresh)
+            assert page["counts"]["complete"] == 1 and page["next_cursor"] is None
             assert (await mcp_call(b, "list_programs"))["default_program_id"] == other
             await mcp_call(b, "set_disassembly_comment", address=ENTRY, comment="Changed", program_id=fresh)
             assert (await mcp_call(b, "resume_handoff", manifest=manifest, program_id=fresh))["status"] == "needs_review"
