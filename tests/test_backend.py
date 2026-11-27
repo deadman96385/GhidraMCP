@@ -60,6 +60,20 @@ def test_deferred_backend_failure_is_reported():
     assert "bad file" in info.value.message
 
 
+@pytest.mark.parametrize("catalog", [None, {"programs": None}, {"programs": [{"program_id": "other"}]}])
+def test_explicit_write_cannot_fall_back_to_active_program(fake_backend, catalog):
+    if catalog is not None:
+        fake_backend.ok("/programs", catalog)
+    fake_backend.ok("/rename_data", {"new_name": "should_not_be_reached"})
+    with pytest.raises(BackendError, match="UNKNOWN_ENDPOINT|PROGRAM_NOT_FOUND"):
+        GhidraBackend(fake_backend.url).post(
+            "rename_data", address="0x401000", new_name="target", program_id="stale"
+        )
+    assert [(method, endpoint) for method, endpoint, _ in fake_backend.requests] == [
+        ("GET", "/programs")
+    ]
+
+
 def test_deferred_backend_ready(fake_backend):
     fake_backend.ok("/program_info", {"name": "x"})
     backend = DeferredBackend(1, 5, wait_timeout=0.05)

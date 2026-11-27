@@ -43,8 +43,13 @@ jobs:
     - name: Build Python package
       run: uv build
 
-    - name: Python tests (including headless integration)
-      run: uv run --extra headless pytest -v
+    - name: Install a virtual display for CodeBrowser
+      run: sudo apt-get update && sudo apt-get install -y xvfb xauth libxtst6 libxi6
+
+    - name: Test the checkout against the freshly built extension
+      run: |
+        export GHIDRA_MCP_EXTENSION_JAR="$PWD/extension/build/libs/GhidraMCP.jar"
+        xvfb-run -a uv run --frozen --extra headless pytest -v -rs --require-ghidra --ghidra-gui
 
     - name: Assemble release directory
       run: |

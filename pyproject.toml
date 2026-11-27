@@ -41,4 +41,7 @@ include = ["src/ghidra_mcp", "launcher", "tests", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["ghidra: requires a Ghidra installation (GHIDRA_INSTALL_DIR)"]
+markers = [
+    "ghidra: requires a Ghidra installation (GHIDRA_INSTALL_DIR) and built extension",
+    "ghidra_gui: launches an isolated CodeBrowser instance (--ghidra-gui)",
+]

@@ -5,7 +5,7 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
 from ghidra_mcp.backend import GhidraBackend
-from ghidra_mcp.server import GUI_ONLY_TOOLS, create_server
+from ghidra_mcp.server import DIRECT_EDIT_TOOLS, GUI_ONLY_TOOLS, create_server
 
 
 def tool_names(mcp) -> set[str]:
@@ -58,3 +58,42 @@ def test_rename_variable_requires_function_identity():
     mcp = create_server(GhidraBackend("http://127.0.0.1:1/"))
     with pytest.raises(ToolError, match="MISSING_PARAMETER"):
         asyncio.run(mcp.call_tool("rename_variable", {"old_name": "a", "new_name": "b"}))
+
+
+@pytest.mark.parametrize("policy,can_direct,can_review", [
+    ("direct", True, True), ("review", False, True), ("read_only", False, False),
+])
+def test_write_policy_discovery(policy, can_direct, can_review):
+    names = tool_names(create_server(GhidraBackend(), write_policy=policy))
+    review = {"preview_edits", "apply_edits", "discard_edits", "preview_annotation_transfer"}
+    assert (names & set(DIRECT_EDIT_TOOLS)) == (set(DIRECT_EDIT_TOOLS) if can_direct else set())
+    assert (names & review) == (review if can_review else set())
+    assert {"get_data_type", "search_findings", "create_finding", "compare_functions"} <= names
+
+
+def test_program_selection_and_new_analysis_schemas(fake_backend):
+    fake_backend.ok("/programs", {"programs": [{"program_id": "selected"}]})
+    fake_backend.ok("/function_analysis", {"function": {"address": "overlay:42"}})
+    fake_backend.ok("/function_calls", {"function": {"address": "overlay:42"}})
+    mcp = create_server(GhidraBackend(fake_backend.url))
+    catalog = {tool.name: tool.inputSchema for tool in asyncio.run(mcp.list_tools())}
+    assert catalog["get_function_analysis"]["required"] == ["address"]
+    assert catalog["get_function_analysis"]["properties"]["include_pseudocode"]["default"] is False
+    assert catalog["get_function_calls"]["properties"]["depth"]["default"] is None
+    assert catalog["get_function_calls"]["properties"]["program_id"]["default"] is None
+
+    reply = call(mcp, "get_function_analysis", address="overlay:42", program_id="selected",
+                 include_pseudocode=True, reference_limit=17)
+    assert reply["function"]["address"] == "overlay:42"
+    method, endpoint, params = fake_backend.requests[-1]
+    assert (method, endpoint) == ("GET", "/function_analysis")
+    assert params["address"] == "overlay:42" and params["program_id"] == "selected"
+    assert params["include_pseudocode"] == "true" and params["reference_limit"] == "17"
+
+    call(mcp, "get_function_calls", address="overlay:42", offset=6, limit=2)
+    assert fake_backend.requests[-1][2] == {
+        "address": "overlay:42", "direction": "both", "offset": "6", "limit": "2",
+    }
+    call(mcp, "get_function_calls", address="overlay:42", depth=2, node_limit=7)
+    assert fake_backend.requests[-1][2]["depth"] == "2"
+    assert fake_backend.requests[-1][2]["node_limit"] == "7"

@@ -169,4 +169,11 @@ The generated zip file in `extension/dist/` includes the built Ghidra plugin and
 - extension.properties
 - Module.manifest
 
-The Python MCP server can be run from a checkout with `uv run ghidra-mcp`, and tested with `uv run pytest`.
+Run the MCP server from a checkout with `uv run ghidra-mcp`. Run unit tests with
+`uv run --frozen pytest -m "not ghidra"`. For integration tests, set `GHIDRA_INSTALL_DIR`
+and `JAVA_HOME`, build the extension, then run
+`uv run --frozen --extra headless pytest -v --require-ghidra`. The option fails if an
+integration prerequisite is missing or a selected test is skipped.
+Use `--ghidra-gui` to include CodeBrowser on a desktop or under `xvfb-run -a` on Linux.
+The two-build ELF pair and its match export are generated deterministically in a temporary
+directory. To inspect the inputs, run `python tests/fixtures/two_builds.py OUTPUT_DIRECTORY`.

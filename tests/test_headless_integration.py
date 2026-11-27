@@ -6,41 +6,30 @@ The extension jar is taken from GHIDRA_MCP_EXTENSION_JAR or extension/build/libs
 
 import asyncio
 import json
-import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 import requests
 from mcp.server.fastmcp.exceptions import ToolError
 
-ROOT = Path(__file__).resolve().parent.parent
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-GHIDRA = os.environ.get("GHIDRA_INSTALL_DIR")
-JAR = Path(os.environ.get("GHIDRA_MCP_EXTENSION_JAR", ROOT / "extension/build/libs/GhidraMCP.jar"))
+from ghidra_mcp.backend import BackendError, GhidraBackend
+from ghidra_mcp.server import create_server
+from integration_support import FIXTURES, INSTALL, JAR, call, functions, mcp_call, mcp_session, transaction
 
-pytestmark = [
-    pytest.mark.ghidra,
-    pytest.mark.skipif(not GHIDRA, reason="GHIDRA_INSTALL_DIR not set"),
-    pytest.mark.skipif(not JAR.is_file(), reason=f"extension jar not built: {JAR}"),
-]
+pytestmark = pytest.mark.ghidra
 
 BINARIES = {"elf": "sample_x86_64.elf", "pe": "sample_x86_64.exe"}
 
 
 @pytest.fixture(scope="module", params=sorted(BINARIES))
-def headless(request):
-    pytest.importorskip("pyghidra")
+def analyzed_sample(request):
     from ghidra_mcp.backend import DeferredBackend
     from ghidra_mcp.headless import HeadlessOptions, HeadlessSession
-    from ghidra_mcp.server import create_server
 
     backend = DeferredBackend(5, 120, wait_timeout=1)
     session = HeadlessSession(
         HeadlessOptions(
             binary=FIXTURES / BINARIES[request.param],
-            ghidra_install_dir=Path(GHIDRA),
+            ghidra_install_dir=INSTALL,
             extension_jar=JAR,
         ),
         backend,
@@ -48,21 +37,14 @@ def headless(request):
     session.start()
     session.load()
     try:
-        yield request.param, backend, create_server(backend, capabilities=set())
+        yield request.param, backend, create_server(backend, capabilities=set()), session._program
     finally:
         session.close()
 
 
-def call(mcp, tool, **args):
-    result = asyncio.run(mcp.call_tool(tool, args))
-    if isinstance(result, tuple):
-        return result[1]
-    return json.loads(result[0].text)
-
-
-def functions(mcp) -> dict[str, str]:
-    page = call(mcp, "list_functions", limit=2000)
-    return {f["name"]: f["address"] for f in page["items"]}
+@pytest.fixture
+def headless(analyzed_sample):
+    return analyzed_sample[:3]
 
 
 def test_program_info(headless):
@@ -200,31 +182,235 @@ def test_backend_rejects_browser_and_rebinding_requests(headless):
         assert s.get(backend.base_url + "nope").json()["error"]["code"] == "UNKNOWN_ENDPOINT"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="stdio subprocess test uses POSIX paths")
-def test_cli_stdio_session():
-    """The real `ghidra-mcp --headless` command over MCP stdio, in a separate process."""
-    pytest.importorskip("pyghidra")
-    script = f"""
-import asyncio, json, sys
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+def test_bounded_analysis_and_call_traversal(headless):
+    _, _, mcp = headless
+    address = functions(mcp)["compute"]
+    summary = call(mcp, "get_function_analysis", address=address, include_pseudocode=True,
+                   range_limit=1, call_limit=1, code_limit=24)
+    assert summary["function"]["address"] == address
+    assert summary["body_ranges"]
+    assert len(summary["callees"]["items"]) == 1 and summary["callees"]["has_more"]
+    assert summary["pseudocode"]["truncated"]
+    assert len(summary["pseudocode"]["code"]) <= 24
 
-async def main():
-    params = StdioServerParameters(command=sys.executable, args=[
-        "-m", "ghidra_mcp", "--headless", "--binary", {str(FIXTURES / BINARIES["elf"])!r},
-        "--ghidra-install-dir", {GHIDRA!r}, "--extension-jar", {str(JAR)!r}, "--ready-timeout", "300"])
-    async with stdio_client(params) as (r, w):
-        async with ClientSession(r, w) as s:
-            await s.initialize()
-            names = sorted(t.name for t in (await s.list_tools()).tools)
-            info = await s.call_tool("get_program_info", {{}})
-            print(json.dumps({{"tools": names, "error": info.isError, "info": info.content[0].text}}))
+    legacy = call(mcp, "get_function_calls", address=address)
+    assert set(legacy) == {"function", "callers", "callees"}
+    traversed = call(mcp, "get_function_calls", address=address, direction="callees",
+                     depth=2, node_limit=1, limit=1)
+    assert traversed["callees"]["has_more"]
+    assert len(traversed["graph"]["nodes"]) == 1
+    assert any(item["reason"] == "node_limit" for item in traversed["graph"]["frontier"])
 
-asyncio.run(main())
-"""
-    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=600)
-    assert out.returncode == 0, out.stderr[-3000:]
-    result = json.loads(out.stdout.strip().splitlines()[-1])
-    assert "get_current_address" not in result["tools"]
-    assert not result["error"], result["info"]
-    assert json.loads(result["info"])["name"] == BINARIES["elf"]
+    checksum = functions(mcp)["checksum"]
+    cfg = call(mcp, "get_function_cfg", address=checksum)
+    assert any(edge["kind"] == "conditional" and edge["instruction"] for edge in cfg["edges"])
+    assert any(edge["kind"] == "fallthrough" for edge in cfg["edges"])
+    limited = call(mcp, "get_function_cfg", address=checksum, block_limit=1, edge_limit=1)
+    assert len(limited["blocks"]) == 1 and limited["blocks_truncated"]
+    assert len(limited["edges"]) <= 1 and limited["edges_truncated"]
+
+
+def test_failed_decompilation_preserves_listing_response(analyzed_sample):
+    _, _, mcp, program = analyzed_sample
+    externals = program.getFunctionManager().getExternalFunctions()
+    assert externals.hasNext()
+    external = externals.next()
+    address = str(external.getEntryPoint())
+    summary = call(mcp, "get_function_analysis", address=address, include_pseudocode=True)
+    assert summary["function"]["is_external"]
+    assert summary["pseudocode"]["status"] in {"failed", "unavailable"}
+    assert summary["pseudocode"]["code"] is None
+    assert summary["callees"]["items"] == []
+    cfg = call(mcp, "get_function_cfg", address=address)
+    assert cfg["blocks"] == []
+
+
+def test_stack_storage_and_high_pcode_merge(analyzed_sample):
+    from jpype import JClass
+
+    _, _, mcp, program = analyzed_sample
+    address = functions(mcp)["checksum"]
+    manager = program.getFunctionManager()
+    function = manager.getFunctionAt(program.getAddressFactory().getAddress(address))
+    with transaction(program, "Add disposable stack slot"):
+        function.getStackFrame().createVariable(
+            "reviewed_stack_slot", -64, JClass("ghidra.program.model.data.DWordDataType").dataType,
+            JClass("ghidra.program.model.symbol.SourceType").USER_DEFINED,
+        )
+
+    layout = call(mcp, "get_stack_frame", address=address, include_inferred=True)
+    slot = next(item for item in layout["defined"] if item["name"] == "reviewed_stack_slot")
+    assert slot["offset"] == -64 and slot["size"] == 4
+    assert slot["provenance"] != "decompiler" and slot["storage"]
+    assert all(item["provenance"] == "decompiler" for item in layout["inferred"])
+
+    function_info = call(mcp, "get_function_by_address", address=address)
+    bounds = {"start": address, "end": function_info["body_end"]}
+    raw = call(mcp, "get_pcode", **bounds, view="raw", limit=1)["operations"]
+    assert len(raw["items"]) == 1 and raw["has_more"]
+    second = call(mcp, "get_pcode", **bounds, view="raw", offset=1, limit=1)["operations"]
+    assert second["items"][0]["id"] != raw["items"][0]["id"]
+    high = call(mcp, "get_pcode", **bounds, view="high")["operations"]
+    merge = next(op for op in high["items"] if op["opcode"] == "MULTIEQUAL")
+    trace = call(mcp, "trace_value", function_address=address, operation=merge["id"])
+    root = trace["nodes"][trace["root"]]
+    assert root["merge"] and root["instruction"] == merge["address"]
+    assert len(root["inputs"]) >= 2
+    limited = call(mcp, "trace_value", function_address=address, operation=merge["id"], node_limit=1)
+    assert len(limited["nodes"]) == 1 and "node_limit" in limited["limits"]
+
+
+def test_masked_byte_search_round_trips_overlay_addresses(analyzed_sample):
+    from jpype import JClass
+
+    _, _, mcp, program = analyzed_sample
+    default_address = functions(mcp)["compute"]
+    address = program.getAddressFactory().getAddress(default_address)
+    with transaction(program, "Install test overlay bytes"):
+        block = program.getMemory().createInitializedBlock(
+            "phase8_overlay", address, JClass("java.io.ByteArrayInputStream")(b"ZZZZ"),
+            4, JClass("ghidra.util.task.TaskMonitor").DUMMY, True,
+        )
+    start = block.getStart()
+    results = call(mcp, "find_bytes", block="phase8_overlay", pattern="5a 00",
+                   mask="ff 00", limit=2)
+    assert [match["address"] for match in results["matches"]] == [str(start), str(start.add(1))]
+    assert all(match["bytes"] == "5a 5a" for match in results["matches"])
+    assert results["truncated"]
+    by_range = call(mcp, "find_bytes", start=str(start), end=str(start.add(7)),
+                    pattern="5a 5a")
+    assert len(by_range["matches"]) == 3 and by_range["skipped_bytes"] == 4
+    for parameters in (
+        {"start": default_address, "end": str(start), "pattern": "5a"},
+        {"block": "phase8_overlay", "pattern": "5a", "mask": "ff 00"},
+        {"start": "0x0", "end": "0x2000000", "pattern": "5a"},
+    ):
+        with pytest.raises(ToolError, match="INVALID_PARAMETER"):
+            call(mcp, "find_bytes", **parameters)
+
+
+@pytest.fixture
+def policy_backend(analyzed_sample):
+    from jpype import JClass
+
+    program = analyzed_sample[3]
+    system = JClass("java.lang.System")
+    servers = []
+
+    def start(policy):
+        key = "ghidra.mcp.writePolicy"
+        previous = system.setProperty(key, policy)
+        try:
+            provider = JClass("com.lauriewired.ghidramcp.headless.HeadlessProgramProvider")(program)
+            server = JClass("com.lauriewired.ghidramcp.http.BackendHttpServer")(provider)
+            server.start(0)
+            servers.append(server)
+            return GhidraBackend(f"http://127.0.0.1:{server.getPort()}")
+        finally:
+            if previous is None:
+                system.clearProperty(key)
+            else:
+                system.setProperty(key, previous)
+
+    yield start
+    for server in servers:
+        server.stop()
+
+
+@pytest.mark.parametrize("policy,error", [("read_only", "READ_ONLY"), ("review", "REVIEW_REQUIRED")])
+def test_write_policy_applies_to_direct_http_and_mcp(headless, policy_backend, policy, error):
+    _, _, original = headless
+    address = functions(original)["compute"]
+    backend = policy_backend(policy)
+    assert backend.health()["write_policy"] == policy
+    mcp = create_server(backend, write_policy=policy)
+    names = {item.name for item in asyncio.run(mcp.list_tools())}
+    assert "set_decompiler_comment" not in names
+    assert ("preview_edits" in names) == (policy == "review")
+    with pytest.raises(BackendError, match=error):
+        backend.post("set_decompiler_comment", address=address, comment="blocked")
+    edits = [{"operation": "set_decompiler_comment", "address": address, "comment": "reviewed"}]
+    if policy == "read_only":
+        with pytest.raises(BackendError, match="READ_ONLY"):
+            backend.post("preview_edits", operations=json.dumps(edits))
+        finding = call(mcp, "create_finding", address=address, title="Sidecar note",
+                       author="analyst", body="Program database remained read-only")
+        assert call(mcp, "get_finding", id=finding["id"])["address"] == address
+    else:
+        preview = call(mcp, "preview_edits", operations=edits)
+        assert call(mcp, "apply_edits", preview_id=preview["preview_id"])["needs_save"]
+        with pytest.raises(ToolError, match="NOT_FOUND"):
+            call(mcp, "apply_edits", preview_id=preview["preview_id"])
+
+
+def test_stale_preview_and_batch_failure_roll_back(headless):
+    _, backend, mcp = headless
+    address = functions(mcp)["compute"]
+    write_comment = {"operation": "set_disassembly_comment", "address": address, "comment": "pending"}
+    preview = call(mcp, "preview_edits", operations=[write_comment])
+    backend.post("set_disassembly_comment", address=address, comment="new revision")
+    with pytest.raises(ToolError, match="STALE_PREVIEW"):
+        call(mcp, "apply_edits", preview_id=preview["preview_id"])
+
+    # The function is valid at preview time, but Ghidra rejects a name containing a NUL on apply.
+    rename = {"operation": "rename_function_by_address", "function_address": address, "new_name": "bad\u0000name"}
+    batch = call(mcp, "preview_edits", operations=[write_comment, rename])
+    with pytest.raises(ToolError, match="INVALID_PARAMETER|OPERATION_FAILED"):
+        call(mcp, "apply_edits", preview_id=batch["preview_id"])
+    assert call(mcp, "get_function_by_address", address=address)["name"] == "compute"
+    disassembly = call(mcp, "disassemble_function", address=address, limit=1)["items"]
+    assert disassembly[0]["comment"] == "new revision"
+
+
+def test_type_review_and_layout_conflicts(analyzed_sample):
+    from jpype import JClass
+
+    _, _, mcp, program = analyzed_sample
+    field = {"name": "counter", "type": "/uint", "offset": 0, "width": 4}
+    definition = {"operation": "define_struct", "name": "PhaseEightLayout", "size": 8, "fields": [field]}
+    overlap = {**definition, "fields": [field, {**field, "name": "overlap", "offset": 2}]}
+    with pytest.raises(ToolError, match="Overlapping field"):
+        call(mcp, "preview_edits", operations=[overlap])
+    enum = {"operation": "define_enum", "name": "PhaseEightMode", "size": 1,
+            "values": [{"name": "READY", "value": "0x80"}]}
+    physical = program.getAddressFactory().getAddress(functions(mcp)["compute"])
+    with transaction(program, "Add storage for reviewed layout"):
+        block = program.getMemory().createInitializedBlock(
+            "phase8_data", physical, JClass("java.io.ByteArrayInputStream")(bytes(8)),
+            8, JClass("ghidra.util.task.TaskMonitor").DUMMY, True,
+        )
+    destination = str(block.getStart())
+    apply_type = {"operation": "apply_data_type", "address": destination, "type": "/PhaseEightLayout"}
+    preview = call(mcp, "preview_edits", operations=[definition, enum, apply_type])
+    assert preview["changes"][2]["before"] is None
+    applied = call(mcp, "apply_edits", preview_id=preview["preview_id"])
+    assert applied["results"][2]["new_type"] == "/PhaseEightLayout"
+    stored = program.getListing().getDefinedDataAt(block.getStart())
+    assert str(stored.getDataType().getPathName()) == "/PhaseEightLayout"
+    details = call(mcp, "get_data_type", path="/PhaseEightLayout")
+    assert details["type"]["size"] == 8 and details["fields"][0]["offset"] == 0
+    assert call(mcp, "get_data_type", path="/PhaseEightMode")["values"] == [{"name": "READY", "value": "128"}]
+    assert call(mcp, "list_data_types", filter="PhaseEight", limit=1)["has_more"]
+
+    instruction = functions(mcp)["compute"]
+    with pytest.raises(ToolError, match="overlaps.*code|overlaps instructions"):
+        call(mcp, "preview_edits", operations=[{"operation": "apply_data_type", "address": instruction,
+                                               "type": "/PhaseEightLayout", "replace": True}])
+    with pytest.raises(ToolError, match="already exists"):
+        call(mcp, "preview_edits", operations=[definition])
+
+
+def test_cli_stdio_session(tmp_path):
+    """The checkout CLI over real MCP stdio on Windows and POSIX."""
+
+    async def verify():
+        arguments = ["-m", "ghidra_mcp", "--headless", "--binary", str(FIXTURES / BINARIES["elf"]),
+                     "--ghidra-install-dir", str(INSTALL), "--extension-jar", str(JAR),
+                     "--ready-timeout", "120"]
+        async with mcp_session(arguments, tmp_path / "cli.log") as session:
+            names = {tool.name for tool in (await session.list_tools()).tools}
+            assert "get_current_address" not in names
+            assert {"get_function_analysis", "find_bytes", "list_programs"} <= names
+            assert (await mcp_call(session, "get_program_info"))["name"] == BINARIES["elf"]
+
+    asyncio.run(verify())

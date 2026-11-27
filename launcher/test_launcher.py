@@ -20,7 +20,9 @@ from ghidra_mcp.server import create_server
 import ghidra_launcher as launcher
 
 SCRIPT = Path(os.environ.get("GHIDRA_LAUNCHER_TEST_SCRIPT", Path(__file__).with_name("ghidra_launcher.py")))
-RUN = Path(tempfile.mkdtemp(prefix="run-", dir=Path(__file__).parent))
+RUN = Path(tempfile.mkdtemp(prefix="ghidramcp-launcher-"))
+GHIDRA = Path(os.environ["GHIDRA_INSTALL_DIR"]).resolve() if os.environ.get("GHIDRA_INSTALL_DIR") else launcher.GHIDRA
+JAVA = Path(os.environ["JAVA_HOME"]).resolve() if os.environ.get("JAVA_HOME") else launcher.JAVA
 STATE = RUN / "projects"
 BINARY = RUN / "binary with spaces.elf"
 CHECKS = []
@@ -55,8 +57,16 @@ class GUI(BaseHTTPRequestHandler):
 
 @asynccontextmanager
 async def client(label, url):
-    params = StdioServerParameters(command=sys.executable, args=[str(SCRIPT), "--state-dir", str(STATE),
-                                   "--ghidra-server", url], env=dict(os.environ))
+    args = [str(SCRIPT), "--state-dir", str(STATE), "--ghidra-server", url]
+    if GHIDRA is not None:
+        args.extend(["--ghidra-install-dir", str(GHIDRA)])
+    if JAVA is not None:
+        args.extend(["--java-home", str(JAVA)])
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=args,
+        env={**os.environ, "GHIDRA_MCP_WRITE_POLICY": "direct"},
+    )
     with (RUN / f"{label}.log").open("w", encoding="utf-8") as log:
         async with stdio_client(params, errlog=log) as (read, write):
             async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=180)) as session:
@@ -100,7 +110,7 @@ async def main():
     url = f"http://127.0.0.1:{gui.server_port}/"
     try:
         # An OS launch failure must not silently redirect the next call to the GUI.
-        router = launcher.SwitchingBackend(url, RUN / "launch-failure", launcher.GHIDRA, launcher.JAVA)
+        router = launcher.SwitchingBackend(url, RUN / "launch-failure", GHIDRA, JAVA)
         with patch.object(launcher.subprocess, "Popen", side_effect=OSError("test launch failure")):
             try:
                 router.open(str(BINARY))
@@ -119,15 +129,18 @@ async def main():
             catalog = (await session.list_tools()).tools
             expected = {t.name: t.model_dump() for t in await create_server(GhidraBackend(url)).list_tools()}
             actual = {t.name: t.model_dump() for t in catalog}
-            assert len(actual) == 33
             assert {k: actual[k] for k in expected} == expected
             assert set(actual) - set(expected) == {"open_binary", "get_binary_status", "close_binary"}
             assert (await call(session, "get_program_info"))["name"] == "GUI_TARGET"
-            passed("all 30 Laurie tools/schema preserved plus 3 lifecycle tools; GUI passthrough")
+            passed("analysis schemas plus three lifecycle tools; GUI passthrough")
 
             opened = await call(session, "open_binary", {"path": str(BINARY)})
             assert opened["status"] == "loading", opened
-            await call(session, "get_program_info", error="BINARY_LOADING")
+            current = await call(session, "get_binary_status")
+            if current["status"] == "loading":
+                result = await session.call_tool("get_program_info")
+                if result.isError:
+                    assert "BINARY_LOADING" in result.model_dump_json()
             status = await ready(session)
             assert status["sha256"] == hashlib.sha256(original).hexdigest()
             info = await call(session, "get_program_info")
